@@ -15,6 +15,12 @@
   const PREFIX = 'cw.', META = 'cw.sync.';
   let ls;
   try { ls = global.localStorage; ls.getItem('x'); } catch (_) { global.CWSync = { available: false }; return; }
+  // A chart inside the Grids view (index.html?cell=N, in a frame of the main page) shares the main page's
+  // localStorage. It never talks to the server itself: the main page sees its changes (storage events) and saves them.
+  if (/[?&]cell=\d+/.test(global.location.search) && global.parent !== global) {
+    global.CWSync = { available: false, cell: true, onEvent() {}, saveNow: () => Promise.resolve(false) };
+    return;
+  }
   const isData = (k) => typeof k === 'string' && k.startsWith(PREFIX) && !k.startsWith(META);
   const origSet = Storage.prototype.setItem, origRemove = Storage.prototype.removeItem;
   const getRev = () => Number(ls.getItem(META + 'rev') || 0);
@@ -127,6 +133,11 @@
       }
     } catch (_) {}
   }
+  // Grids view: changes made by the charts in the frames arrive as storage events; save those too.
+  let followFrames = false;
+  global.addEventListener('storage', (e) => {
+    if (followFrames && e.storageArea === ls && isData(e.key) && e.oldValue !== e.newValue) markDirty(e.key);
+  });
   if (available) {
     setInterval(poll, 60e3);
     if (global.document) document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
@@ -152,6 +163,7 @@
     },
     useRemote(f) { if (f) apply(f); },
     saveNow: () => push(),
+    followFrames(on) { followFrames = !!on; },
     exportData: () => ({ app: 'Candlewick', version: 1, savedAt: Date.now(), data: snapshot() }),
     importData(obj) {
       if (!obj || obj.app !== 'Candlewick' || typeof obj.data !== 'object') throw new Error('Not a Candlewick settings file');

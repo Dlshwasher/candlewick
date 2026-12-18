@@ -61,3 +61,6 @@ Tips
 - Start typing on the chart to search for a symbol (try AAPL, /ES, BTC); press Enter to open it.
 - Scroll to zoom, drag to pan, drag the price axis to scale, right-click for more options.
 - The Heatmap button shows the S&P 500, Nasdaq-100, Dow and Russell 2000; click a sector title to enlarge it.
+- The Grids button shows several charts on one screen (up to 3 rows x 4 columns). Click a chart to select it, then pick a
+  symbol from the watchlist. "Single chart" goes back to one chart. Rest the pointer on Grids to see your saved
+  views and to save the one on screen.

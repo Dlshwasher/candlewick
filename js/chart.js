@@ -765,6 +765,12 @@
       return false;
     }
 
+    // Whether the chart shows the bar-close countdown (the only thing that changes with the clock alone), so the
+    // app's 1-second tick redraws only charts that need it.
+    needsClock() {
+      return this.candles.length > 0 && this.intervalMs <= 864e5 && this.info.countdown !== false && !!this.opts.countdown;
+    }
+
     requestRender() {
       if (this._raf) return;
       this._raf = requestAnimationFrame(() => { this._raf = 0; this.render(); });

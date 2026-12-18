@@ -1787,7 +1787,16 @@
     return (inverted[key] = f);
   }
 
-  const DataFeed = {
+  // A chart in the Grids view (index.html?cell=N, a frame of the main page) uses the main page's feeds instead of
+  // making its own: one Schwab quote request every 3 s and one Schwab stream (Schwab allows one per account) for the
+  // whole grid, and shared caches and Schwab on/off state. Yahoo and Binance bars are still fetched per chart. Each chart still subscribes to what it shows and unsubscribes when it closes (app.js).
+  const parentFeed = (() => {
+    try {
+      if (/[?&]cell=\d+/.test(global.location.search) && global.parent !== global && global.parent.CW && global.parent.CW.DataFeed) return global.parent.CW.DataFeed;
+    } catch (_) { /* not the same site: make our own */ }
+    return null;
+  })();
+  const DataFeed = parentFeed || {
     breadth: new BreadthFeed(),
     treasury: new TreasuryFeed(),
     binance: new BinanceFeed(),

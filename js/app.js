@@ -25,7 +25,22 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
   };
 
-  const saved = store.get('cw.state', {});
+  // Grids view (several charts on one screen): the main page shows each chart in a frame that loads
+  // index.html?cell=N. A cell is a full chart of its own: its symbol, timeframe, chart type and indicators are kept
+  // in cw.cell.N; theme, colors and chart settings are shared with the main page (cw.state); drawings are per
+  // symbol as always (cw.drawings.<symbol>), so the same symbol shows the same drawings everywhere.
+  const CELL = (() => { const m = /[?&]cell=(\d+)/.exec(location.search); return m && window.parent !== window ? Number(m[1]) : null; })();
+  const IN_CELL = CELL != null;
+  if (IN_CELL) document.documentElement.classList.add('cw-cell');
+  let gridOn = false; // main page: the Grids view is showing (its own chart is put away meanwhile)
+  const SHARED_KEYS = ['theme', 'themev', 'colors', 'opts', 'magnet', 'magnetv'];
+  const saved = (() => {
+    const s = store.get('cw.state', {});
+    if (!IN_CELL) return s;
+    const c = { ...s, ...store.get('cw.cell.' + CELL, {}) };
+    SHARED_KEYS.forEach((k) => { c[k] = s[k]; });
+    return c;
+  })();
   // grid: null = follow the theme (the grey theme has no grid).
   const OPT_DEFAULTS = { volume: true, grid: null, watermark: true, lastLine: true, countdown: true };
   // Defaults (the same on the PC, the Android app and the WordPress plugin): daily candles with RSI and the volume
@@ -48,7 +63,7 @@
     opts: { ...OPT_DEFAULTS, ...(saved.opts || {}) },
     // The watchlist always shows when the page opens, at any screen size. The watchlist button
     // hides it for this visit; on narrow screens (where it covers the chart) picking a symbol also closes it.
-    sidebar: true,
+    sidebar: !IN_CELL, // a chart in the Grids view has no watchlist of its own (the main page's is beside the grid)
     // magnetv 2 (2026-12-07): the magnet now locks onto wicks, so it's switched on once.
     magnet: saved.magnetv === 2 ? saved.magnet !== false : true,
     tool: 'cursor',
@@ -139,12 +154,23 @@
     store.set('cw.indv', 6);
     saveNow = true; // saved right below, so a reload doesn't bring the old chart back
   }
-  const saveState = () => store.set('cw.state', {
-    symbol: state.symbol, interval: state.interval, type: state.type, indicators: state.indicators,
-    theme: state.theme, themev: 2, sidebar: state.sidebar, magnet: state.magnet, magnetv: 2, colors: state.colors, opts: state.opts,
-    paneHeights: state.paneHeights, pf: state.pf, toolPick: state.toolPick, toolsOpen: state.toolsOpen,
-    heatIndex: state.heatIndex, heatPeriod: state.heatPeriod,
-  });
+  const saveState = () => {
+    if (IN_CELL) { // this chart's own settings, plus any change to the shared look (written only when it changed)
+      store.set('cw.cell.' + CELL, {
+        symbol: state.symbol, interval: state.interval, type: state.type, indicators: state.indicators,
+        paneHeights: state.paneHeights, pf: state.pf, toolPick: state.toolPick,
+      });
+      const s = store.get('cw.state', {}), look = { theme: state.theme, themev: 2, colors: state.colors, opts: state.opts, magnet: state.magnet, magnetv: 2 };
+      if (SHARED_KEYS.some((k) => JSON.stringify(s[k]) !== JSON.stringify(look[k]))) store.set('cw.state', { ...s, ...look });
+      return;
+    }
+    store.set('cw.state', {
+      symbol: state.symbol, interval: state.interval, type: state.type, indicators: state.indicators,
+      theme: state.theme, themev: 2, sidebar: state.sidebar, magnet: state.magnet, magnetv: 2, colors: state.colors, opts: state.opts,
+      paneHeights: state.paneHeights, pf: state.pf, toolPick: state.toolPick, toolsOpen: state.toolsOpen,
+      heatIndex: state.heatIndex, heatPeriod: state.heatPeriod,
+    });
+  };
   if (saveNow) saveState();
   // Multiple named watchlists live in cw.watchlists ({active, lists: [{id, name, symbols}]}). cw.watchlist stays a
   // copy of the active list's symbols, so the older single-list code (and everything that reads state.watchlist) keeps working.
@@ -379,7 +405,7 @@
     }
   }
   // Keeps profiles, IV and breadth current while Candlewick is on screen; catches up as soon as it's shown again.
-  const refreshExtras = () => { if (engine.candles.length && !document.hidden) { ensureProfile(); ensureIV(); ensureBreadth(); ensureEarnings(); } };
+  const refreshExtras = () => { if (engine.candles.length && !document.hidden && !gridOn) { ensureProfile(); ensureIV(); ensureBreadth(); ensureEarnings(); } };
   setInterval(refreshExtras, 60e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshExtras(); });
 
@@ -893,7 +919,7 @@
       if (a) a.onclick = () => setSymbol('SIM:ACME');
       return false;
     } finally {
-      if (token === loadToken) { renderWatchlistActive(); renderDetails(); saveState(); }
+      if (token === loadToken) { renderWatchlistActive(); renderDetails(); saveState(); tellGrid('cell'); }
     }
   }
 
@@ -915,6 +941,7 @@
   }
 
   async function setSymbol(sym) {
+    if (gridOn) { gridSymbol(sym); return; } // Grids view: the symbol goes to the selected chart
     if (heatmap && heatmap.open) setHeatmap(false); // picking a symbol anywhere goes back to the chart
     if (!/^-?HL:/.test(sym)) sym = sym.toUpperCase(); // Hyperliquid coin ids are case-sensitive (xyz:GOLD, kPEPE)
     if (sym === state.symbol && engine.candles.length) return;
@@ -1275,6 +1302,8 @@
 
   function subscribeTickers() {
     tickerUnsubs.forEach((u) => u());
+    tickerUnsubs = [];
+    if (IN_CELL) { followActiveSymbol(); return; } // a chart in the Grids view only follows its own symbol
     const infos = state.watchlist.map(symbolInfo);
     tickerUnsubs = [
       DataFeed.binance.subscribeTickers(infos.filter((i) => i.source === 'binance'), onTick),
@@ -1314,7 +1343,7 @@
   let activeTickerUnsub = null;
   function followActiveSymbol() {
     if (activeTickerUnsub) { activeTickerUnsub(); activeTickerUnsub = null; }
-    if (state.watchlist.includes(state.symbol)) return;
+    if (!IN_CELL && state.watchlist.includes(state.symbol)) return;
     const info = symbolInfo(state.symbol);
     activeTickerUnsub = DataFeed.for(info).subscribeTickers([info], onTick);
   }
@@ -1871,14 +1900,18 @@
     let s = null;
     try { if (DataFeed.schwab && !window.CANDLEWICK_WP) s = await DataFeed.schwab.status(); } catch (_) {}
     showSchwab(s);
-    DataFeed.schwabStocks.setOn(!!(s && s.connected)); // stocks/ETFs/indexes from Schwab while connected
+    // Stocks/ETFs/indexes from Schwab while connected. (A chart in the Grids view shares the main page's feeds,
+    // so only the main page switches them.)
+    if (!IN_CELL) DataFeed.schwabStocks.setOn(!!(s && s.connected));
     return s;
   }
   // Schwab connected or disconnected (or its sign-in ran out): reload the chart and watchlist from the other source.
   function onSchwabStocks(on) {
     subscribeTickers();
     followActiveSymbol();
-    if (symbolInfo(state.symbol).source === 'yahoo' || symbolInfo(state.symbol).under) load();
+    if (gridOn) gridFrames().forEach((f) => f.contentWindow && f.contentWindow.postMessage({ cw: 'schwab' }, location.origin)); // the charts check too
+    else if (symbolInfo(state.symbol).source === 'yahoo' || symbolInfo(state.symbol).under) load();
+    if (IN_CELL) return; // the main page says it once
     toast(on ? 'Stocks, ETFs and indexes now use live prices from Schwab.' : 'Stocks, ETFs and indexes now use Yahoo Finance prices.', 'info', 5000);
   }
   const schwabChecked = refreshSchwab();
@@ -1911,7 +1944,7 @@
       const sym = k.slice(12), src = alertSource(sym);
       if (!src) continue;
       // The open chart's own copy is the newest (until it has loaded, the saved one).
-      const list = sym === state.symbol && engine.drawings.length ? engine.drawings : store.get(k, []);
+      const list = !gridOn && sym === state.symbol && engine.drawings.length ? engine.drawings : store.get(k, []);
       for (const d of list || []) {
         if (d.type === 'alert' && !d.triggered && d.points && d.points[0]) out.push({ ...alertInfo(sym, d), ...src });
       }
@@ -1925,7 +1958,7 @@
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (!k || !k.startsWith('cw.drawings.')) continue;
-      const sym = k.slice(12), here = sym === state.symbol && engine.drawings.length > 0;
+      const sym = k.slice(12), here = !gridOn && sym === state.symbol && engine.drawings.length > 0;
       const list = here ? engine.drawings : store.get(k, []);
       let changed = false;
       for (const d of list || []) {
@@ -1953,7 +1986,7 @@
   }
   async function refreshPhone() {
     try {
-      if (window.CANDLEWICK_WP || isApp()) return null;
+      if (window.CANDLEWICK_WP || isApp() || IN_CELL) return null; // Grids view: the main page tells the server
       const r = await alertApi('/alerts/status');
       phone = r.ok ? await r.json() : null;
     } catch (_) { phone = null; }
@@ -2444,6 +2477,267 @@
     render();
   }
 
+  /* ---------- Grids: several charts on one screen ----------
+   * The Grids button picks a grid (rows x columns, up to 3 rows x 4 columns). Each chart in the grid is the full chart page in
+   * a frame (index.html?cell=N, see the top of this file), so every one has its own symbol, timeframe, chart type,
+   * indicators and drawing tools. Click a chart to select it (blue outline): the watchlist, symbol search and typing
+   * a ticker on this page change the selected chart. 1 x 1 brings back the single chart. The layout is remembered
+   * (cw.layout). Not on the website plugin or in the Android app. */
+  const MAX_ROWS = 3, MAX_COLS = 4; // at most 12 charts
+  const fitTo = (max) => (n) => Math.min(max, Math.max(1, Math.round(Number(n)) || 1));
+  const fitRows = fitTo(MAX_ROWS), fitCols = fitTo(MAX_COLS);
+  const gridAllowed = !IN_CELL && !window.CANDLEWICK_WP && !isApp();
+  const layout = (() => {
+    const l = store.get('cw.layout', null) || {};
+    const out = { rows: fitRows(l.rows), cols: fitCols(l.cols), active: Math.max(0, Number(l.active) || 0) };
+    if (typeof l.view === 'string') out.view = l.view; // name of the saved view on screen, if any
+    return out;
+  })();
+  const cellSym = {}; // cell number -> the symbol it shows (as the cells report it)
+
+  // Inside a cell: tell the main page which symbol this chart shows ('cell') or that it was clicked ('focus').
+  function tellGrid(type) {
+    if (IN_CELL) try { window.parent.postMessage({ cw: type, cell: CELL, symbol: state.symbol }, location.origin); } catch (_) {}
+  }
+  if (IN_CELL) {
+    document.addEventListener('pointerdown', () => tellGrid('focus'), true);
+    // The feeds belong to the main page (datafeed.js), so a chart that closes (grid made smaller, 1 x 1, reload)
+    // must take its subscriptions off them, or the main page would keep fetching for it.
+    const stopFeeds = () => {
+      loadToken++;
+      if (unsubKlines) { unsubKlines(); unsubKlines = null; }
+      if (activeTickerUnsub) { activeTickerUnsub(); activeTickerUnsub = null; }
+      tickerUnsubs.forEach((u) => u()); tickerUnsubs = [];
+    };
+    window.CWCellStop = stopFeeds; // called by the main page before it removes the frame
+    window.addEventListener('pagehide', stopFeeds);
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || e.source !== window.parent || !e.data) return;
+      if (e.data.cw === 'schwab') { onSchwabStocks(); return; } // Schwab connected or disconnected (shared feeds): reload
+      if (e.data.cw !== 'symbol') return;
+      if (typeof e.data.symbol === 'string' && e.data.symbol) setSymbol(e.data.symbol);
+    });
+    // Theme, colors and chart settings changed in the main page or another chart; drawings changed in another
+    // chart showing the same symbol.
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'cw.state') {
+        const s = store.get('cw.state', {});
+        let changed = false;
+        SHARED_KEYS.forEach((k) => {
+          if (k === 'themev' || k === 'magnetv' || s[k] === undefined || JSON.stringify(s[k]) === JSON.stringify(state[k])) return;
+          state[k] = k === 'opts' ? { ...OPT_DEFAULTS, ...s.opts } : s[k];
+          changed = true;
+        });
+        if (changed) applyTheme();
+      } else if (e.key === 'cw.drawings.' + state.symbol && chartSymbol === state.symbol && e.newValue !== JSON.stringify(engine.drawings)) {
+        try { engine.setDrawings(JSON.parse(e.newValue || '[]')); } catch (_) {}
+      }
+    });
+  }
+
+  function gridFrames() { const g = $('#grid'); return g ? [...g.querySelectorAll('iframe')] : []; }
+  const stopFrame = (f) => { try { if (f && f.contentWindow && f.contentWindow.CWCellStop) f.contentWindow.CWCellStop(); } catch (_) {} };
+  function gridSymbol(sym) {
+    const f = gridFrames()[layout.active];
+    if (f && f.contentWindow) f.contentWindow.postMessage({ cw: 'symbol', symbol: sym }, location.origin);
+  }
+  function gridSelect(n) {
+    layout.active = n;
+    store.set('cw.layout', layout);
+    gridFrames().forEach((f, i) => f.parentElement.classList.toggle('on', i === n));
+    if (cellSym[n] && cellSym[n] !== state.symbol) { // the watchlist and details follow the selected chart
+      state.symbol = cellSym[n];
+      $('#symbolLabel').textContent = disp(state.symbol);
+      followActiveSymbol();
+      renderWatchlistActive();
+      renderDetails();
+      saveState(); // back on 1 x 1, the single chart opens on this symbol
+    }
+  }
+  if (gridAllowed) {
+    window.addEventListener('message', (e) => {
+      if (!gridOn || e.origin !== location.origin || !e.data || !['cell', 'focus'].includes(e.data.cw)) return;
+      const n = gridFrames().findIndex((f) => f.contentWindow === e.source);
+      if (n < 0) return;
+      if (typeof e.data.symbol === 'string') cellSym[n] = e.data.symbol;
+      if (e.data.cw === 'focus' || n === layout.active) gridSelect(n);
+    });
+  }
+
+  function applyLayout() {
+    if (!gridAllowed) return;
+    const n = layout.rows * layout.cols, on = n > 1;
+    let grid = $('#grid');
+    if (!on) {
+      if (grid) { gridFrames().forEach(stopFrame); grid.remove(); }
+      if (gridOn) {
+        gridOn = false;
+        $('#app').classList.remove('grid-mode');
+        if (Sync.followFrames) Sync.followFrames(false);
+        load();
+      }
+      return;
+    }
+    // Each new chart starts on the next watchlist symbol (the first on the symbol the single chart had), with the
+    // single chart's timeframe, type and indicators.
+    const base = store.get('cw.state', {}), used = new Set([state.symbol]);
+    for (let i = 0; i < n; i++) { const c = store.get('cw.cell.' + i, null); if (c && c.symbol) used.add(c.symbol); }
+    const pool = state.watchlist.filter((s) => !used.has(s)); // symbols no chart in the grid shows yet
+    let next = 0;
+    for (let i = 0; i < n; i++) {
+      if (store.get('cw.cell.' + i, null)) continue;
+      const sym = i === 0 ? state.symbol : pool[next++] || state.symbol;
+      store.set('cw.cell.' + i, { symbol: sym, interval: base.interval || state.interval, type: base.type || state.type, indicators: base.indicators || state.indicators, pf: { ...state.pf, on: false } });
+    }
+    if (!gridOn) {
+      gridOn = true;
+      if (heatmap && heatmap.open) setHeatmap(false);
+      loadToken++; // the single chart is put away while the grid shows
+      if (unsubKlines) { unsubKlines(); unsubKlines = null; }
+      engine.setStatus(null);
+      $('#app').classList.add('grid-mode');
+      if (Sync.followFrames) Sync.followFrames(true);
+      $('#conn').className = 'conn live';
+    }
+    if (!grid) {
+      grid = el('div', 'cell-grid');
+      grid.id = 'grid';
+      $('.main').insertBefore(grid, $('#sidebar'));
+    }
+    grid.style.gridTemplateRows = `repeat(${layout.rows}, minmax(0, 1fr))`;
+    grid.style.gridTemplateColumns = `repeat(${layout.cols}, minmax(0, 1fr))`;
+    const have = [...grid.children];
+    for (let i = have.length; i < n; i++) {
+      const box = el('div', 'cell-box'), f = document.createElement('iframe');
+      f.title = 'Chart ' + (i + 1);
+      f.src = location.pathname + '?cell=' + i;
+      box.appendChild(f);
+      grid.appendChild(box);
+    }
+    for (let i = have.length - 1; i >= n; i--) { stopFrame(have[i].querySelector('iframe')); have[i].remove(); delete cellSym[i]; }
+    $('#conn').lastElementChild.textContent = `${layout.view ? `"${layout.view}" · ` : ''}${n} charts (${layout.rows} × ${layout.cols}) · click a chart to select it`;
+    gridSelect(layout.active < n ? layout.active : 0);
+  }
+
+  function openWindows() {
+    const cells = [];
+    for (let r = 1; r <= MAX_ROWS; r++) for (let c = 1; c <= MAX_COLS; c++) cells.push(`<button class="wp-cell" data-r="${r}" data-c="${c}" title="${r} × ${c}"></button>`);
+    const body = el('div', 'form win-pick',
+      `<p class="sync-line">Show several charts on one screen. Click a size, or set rows and columns. Each chart has its own symbol, timeframe and indicators; click a chart to select it, then pick a symbol from the watchlist.</p>` +
+      `<div class="wp-grid" style="grid-template-columns: repeat(${MAX_COLS}, 1fr)">${cells.join('')}</div>` +
+      `<div class="wp-label"></div>` +
+      `<div class="wp-nums"><label>Rows <input type="number" min="1" max="${MAX_ROWS}" data-rows></label><span>×</span><label>Columns <input type="number" min="1" max="${MAX_COLS}" data-cols></label></div>` +
+      `<p class="sync-line">Each chart loads its own prices, so a big grid uses more of the computer. Up to ${MAX_ROWS} rows × ${MAX_COLS} columns.</p>` +
+      `<div class="f-foot"><button class="btn" data-one>Single chart</button><button class="btn primary" data-ok>Apply</button></div>`);
+    openModal('Grids', body);
+    const rows = $('[data-rows]', body), cols = $('[data-cols]', body);
+    let pick = { r: layout.rows, c: layout.cols };
+    const show = (r, c, set) => {
+      if (set) { pick = { r, c }; rows.value = r; cols.value = c; }
+      body.querySelectorAll('.wp-cell').forEach((b) => b.classList.toggle('on', +b.dataset.r <= r && +b.dataset.c <= c));
+      $('.wp-label', body).textContent = r * c === 1 ? '1 × 1 · single chart' : `${r} × ${c} · ${r * c} charts`;
+    };
+    show(pick.r, pick.c, true);
+    const grid = $('.wp-grid', body);
+    grid.addEventListener('mouseover', (e) => { const b = e.target.closest('.wp-cell'); if (b) show(+b.dataset.r, +b.dataset.c); });
+    grid.addEventListener('mouseleave', () => show(pick.r, pick.c));
+    const apply = (r, c) => {
+      closeModal();
+      setLayout(r, c, r === layout.rows && c === layout.cols ? layout.view : null); // a new size is no longer the saved view
+    };
+    grid.addEventListener('click', (e) => { const b = e.target.closest('.wp-cell'); if (b) apply(+b.dataset.r, +b.dataset.c); });
+    const typed = () => { pick = { r: fitRows(rows.value), c: fitCols(cols.value) }; show(pick.r, pick.c); };
+    rows.oninput = typed; cols.oninput = typed;
+    body.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(fitRows(rows.value), fitCols(cols.value)); } });
+    $('[data-ok]', body).onclick = () => apply(fitRows(rows.value), fitCols(cols.value));
+    $('[data-one]', body).onclick = () => apply(1, 1);
+  }
+  function setLayout(rows, cols, view) {
+    layout.rows = rows; layout.cols = cols;
+    if (view) layout.view = view; else delete layout.view;
+    store.set('cw.layout', layout);
+    applyLayout();
+  }
+
+  /* Saved views (cw.views): a named grid with every chart's setup (symbol, timeframe, chart type, indicators), so a
+   * set of charts can be put back in one click. Hovering the Grids button lists them. */
+  const getViews = () => { const v = store.get('cw.views', []); return Array.isArray(v) ? v.filter((x) => x && x.name && Array.isArray(x.cells)) : []; };
+  const viewSyms = (v) => v.cells.map((c) => disp((c && c.symbol) || '?'));
+  function saveView() {
+    if (!gridOn) return;
+    const n = layout.rows * layout.cols, cells = [];
+    for (let i = 0; i < n; i++) cells.push(store.get('cw.cell.' + i, {}) || {});
+    askName('Save this view', layout.view || viewSyms({ cells }).slice(0, 3).join(', '), 'Save', (name) => {
+      const views = getViews(), old = views.find((v) => v.name.toLowerCase() === name.toLowerCase());
+      const view = { id: old ? old.id : 'v' + Date.now().toString(36), name, rows: layout.rows, cols: layout.cols, cells };
+      if (old) views[views.indexOf(old)] = view; else views.push(view);
+      store.set('cw.views', views);
+      layout.view = name;
+      store.set('cw.layout', layout);
+      applyLayout();
+      toast(old ? `Updated the view "${name}".` : `Saved the view "${name}". Hover Grids to open it again.`);
+    });
+  }
+  function openView(v) {
+    const n = v.rows * v.cols;
+    for (let i = 0; i < n; i++) store.set('cw.cell.' + i, v.cells[i] || { symbol: state.symbol });
+    if ($('#grid')) { gridFrames().forEach(stopFrame); $('#grid').remove(); } // every chart reloads with the view's setup
+    Object.keys(cellSym).forEach((k) => delete cellSym[k]);
+    layout.active = 0;
+    setLayout(v.rows, v.cols, v.name);
+  }
+  function deleteView(v) {
+    store.set('cw.views', getViews().filter((x) => x.id !== v.id));
+    if (layout.view === v.name) { delete layout.view; store.set('cw.layout', layout); applyLayout(); }
+    toast(`Deleted the view "${v.name}".`);
+  }
+
+  // The hover list under the Grids button.
+  let winMenu = null, winTimer = 0;
+  function closeWinMenu() { clearTimeout(winTimer); if (winMenu) { winMenu.remove(); winMenu = null; } }
+  function openWinMenu() {
+    closeWinMenu();
+    if (modalClose) return;
+    const views = getViews(), btn = $('#windowsBtn'), r = btn.getBoundingClientRect();
+    const m = el('div', 'win-menu');
+    m.innerHTML = `<div class="wm-head">Saved views</div>` +
+      (views.length ? views.map((v, i) => `<div class="wm-row${v.name === layout.view && gridOn ? ' on' : ''}" data-i="${i}">` +
+        `<div class="wm-top"><span class="wm-name">${esc(v.name)}</span><span class="wm-size">${v.rows} × ${v.cols}</span>` +
+        `<button class="wm-x" data-del="${i}" title="Delete this view">×</button></div>` +
+        `<div class="wm-syms">${esc(viewSyms(v).join(', '))}</div></div>`).join('')
+        : `<div class="wm-empty">No saved views yet. Set up a grid, then "Save this view".</div>`) +
+      `<div class="wm-sep"></div>` +
+      (gridOn ? `<button class="wm-act" data-save>💾 Save this view…</button>` : '') +
+      `<button class="wm-act" data-pick>▦ Choose a layout…</button>` +
+      (gridOn ? `<button class="wm-act" data-single>▢ Single chart</button>` : '');
+    document.body.appendChild(m);
+    m.style.top = r.bottom + 4 + 'px';
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+    m.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-del]'), row = e.target.closest('.wm-row');
+      if (del) { e.stopPropagation(); deleteView(views[+del.dataset.del]); openWinMenu(); return; }
+      closeWinMenu();
+      if (row) openView(views[+row.dataset.i]);
+      else if (e.target.closest('[data-save]')) saveView();
+      else if (e.target.closest('[data-pick]')) openWindows();
+      else if (e.target.closest('[data-single]')) setLayout(1, 1);
+    });
+    m.addEventListener('mouseenter', () => clearTimeout(winTimer));
+    m.addEventListener('mouseleave', () => { winTimer = setTimeout(closeWinMenu, 250); });
+    winMenu = m;
+  }
+
+  if (gridAllowed) {
+    const wb = $('#windowsBtn');
+    wb.onclick = () => { closeWinMenu(); openWindows(); };
+    wb.addEventListener('mouseenter', () => { clearTimeout(winTimer); if (!winMenu) winTimer = setTimeout(openWinMenu, 150); });
+    wb.addEventListener('mouseleave', () => { clearTimeout(winTimer); if (winMenu) winTimer = setTimeout(closeWinMenu, 250); });
+    $('#singleBtn').onclick = () => setLayout(1, 1);
+  } else {
+    if ($('#windowsBtn')) $('#windowsBtn').remove();
+    if ($('#singleBtn')) $('#singleBtn').remove();
+  }
+
   /* ---------- keyboard ---------- */
   const ALT_TOOLS = {
     t: 'trend', y: 'ray', h: 'hline', j: 'hray', v: 'vline', w: 'arrow', p: 'channel',
@@ -2471,7 +2765,9 @@
   function tick() {
     const d = new Date(), off = -d.getTimezoneOffset() / 60;
     $('#clock').textContent = `${d.toLocaleTimeString([], { hour12: false })} (UTC${off >= 0 ? '+' : ''}${off})`;
-    engine.requestRender();
+    // A full redraw each second only for the bar-close countdown (crypto, futures, perps); stock charts and the
+    // main page behind the Grids view skip it (new prices redraw them anyway).
+    if (!gridOn && engine.needsClock()) engine.requestRender();
     updateTitle();
   }
   setInterval(tick, 1000);
@@ -2495,9 +2791,10 @@
       const alt = symbolInfo(state.symbol).yahoo;
       if (alt) { toast(`${disp(state.symbol)} needs a Schwab connection, so this chart now shows ${alt} (same contract, ~10 min delayed).`, 'info', 9000); state.symbol = alt; }
     }
-    DataFeed.schwabStocks.onChange = onSchwabStocks; // from now on, connecting/disconnecting switches sources
+    if (!IN_CELL) DataFeed.schwabStocks.onChange = onSchwabStocks; // from now on, connecting/disconnecting switches sources
     subscribeTickers();
-    load();
+    if (gridAllowed && layout.rows * layout.cols > 1) applyLayout(); // the Grids view, as it was left
+    else load();
   });
-  setTimeout(askSyncChoice, 600); // only shows if this browser's settings and the saved ones need a decision
+  if (!IN_CELL) setTimeout(askSyncChoice, 600); // only shows if this browser's settings and the saved ones need a decision
 })();

@@ -154,6 +154,47 @@ svg { flex: none; }
 .pf-mode #chartType, .pf-mode #indicatorsBtn { opacity: .45; pointer-events: none; }
 .pf-mode #panebar { display: none; }
 
+/* Grids: several charts on one screen. The main page swaps its chart for a grid of frames (#grid); each frame is
+   a chart page of its own (html.cw-cell) with a compact top bar and no watchlist or status bar. */
+.cell-grid { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 3px; background: var(--border); }
+.cell-box { position: relative; min-width: 0; min-height: 0; border-radius: 3px; overflow: hidden; outline: 2px solid transparent; outline-offset: -2px; }
+.cell-box.on { outline-color: var(--accent); }
+.cell-box iframe { display: block; width: 100%; height: 100%; border: 0; }
+.grid-mode .chart-wrap, .grid-mode .toolbar, .grid-mode #intervals, .grid-mode #intervalSel, .grid-mode #chartType, .grid-mode #pfBtn,
+.grid-mode .pf-only, .grid-mode #heatBtn, .grid-mode #toolsBtn, .grid-mode #indicatorsBtn, .grid-mode #autoBtn, .grid-mode #snapshotBtn,
+.grid-mode #settingsBtn, .grid-mode .topbar .sep { display: none !important; }
+#windowsBtn.active, .grid-mode #windowsBtn { color: var(--accent); background: var(--accent-weak); }
+.cw-cell #app { grid-template-rows: 38px minmax(0, 1fr) 0; }
+.cw-cell .brand, .cw-cell #windowsBtn, .cw-cell #heatBtn, .cw-cell #themeBtn, .cw-cell #sidebarBtn, .cw-cell .statusbar, .cw-cell .sidebar { display: none !important; }
+.cw-cell .topbar { padding: 0 4px; gap: 2px; }
+.cw-cell .tb-btn, .cw-cell .tb-select { height: 28px; }
+.cw-cell .symbol-btn { min-width: 0; }
+#singleBtn { display: none; }
+.grid-mode #singleBtn { display: inline-flex; }
+/* Saved views: the list that opens when the pointer rests on the Grids button */
+.win-menu { position: fixed; z-index: 300; width: 300px; max-width: calc(100vw - 16px); max-height: 70vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); padding: 6px; }
+.wm-head { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; padding: 4px 8px 6px; }
+.wm-row { padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.wm-row:hover { background: var(--hover); }
+.wm-row.on { background: var(--accent-weak); }
+.wm-top { display: flex; align-items: center; gap: 8px; }
+.wm-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wm-size { color: var(--muted); font-size: 12px; }
+.wm-x { width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0; }
+.wm-x:hover { background: var(--panel2); color: var(--down); }
+.wm-syms { color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.wm-empty { color: var(--muted); font-size: 12px; padding: 4px 8px 8px; }
+.wm-sep { height: 1px; background: var(--border); margin: 4px 0; }
+.wm-act { display: block; width: 100%; text-align: left; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.wm-act:hover { background: var(--hover); }
+/* The Grids picker */
+.win-pick .wp-grid { display: grid; gap: 4px; width: 216px; margin: 10px auto 6px; }
+.wp-cell { aspect-ratio: 1; border: 1px solid var(--border); border-radius: 4px; background: var(--panel2); cursor: pointer; padding: 0; }
+.wp-cell.on { background: var(--accent-weak); border-color: var(--accent); }
+.wp-label { text-align: center; font-weight: 600; margin-bottom: 8px; }
+.wp-nums { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 6px; }
+.wp-nums input { width: 56px; height: 30px; margin-left: 6px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 0 6px; }
+
 /* Bottom bar: one-click on/off for the indicators shown along the bottom of the chart */
 .panebar { height: 34px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid var(--border); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
 .panebar::-webkit-scrollbar { display: none; }
