@@ -61,6 +61,20 @@ Tips
 - Start typing on the chart to search for a symbol (try AAPL, /ES, BTC); press Enter to open it.
 - Scroll to zoom, drag to pan, drag the price axis to scale, right-click for more options.
 - The Heatmap button shows the S&P 500, Nasdaq-100, Dow and Russell 2000; click a sector title to enlarge it.
-- The Grids button shows several charts on one screen (up to 3 rows x 4 columns). Click a chart to select it, then pick a
-  symbol from the watchlist. "Single chart" goes back to one chart. Rest the pointer on Grids to see your saved
+- The Grids button shows several charts on one screen (up to 3 rows x 4 columns). The watchlist hides while the grid
+  shows (the watchlist button at the top right opens it); click a chart to select it, then pick a symbol from it. "Single chart" goes back to one chart. Rest the pointer on Grids to see your saved
   views and to save the one on screen.
+
+Disclaimer
+----------
+- Not financial advice. Candlewick only shows charts and prices; nothing in it is a recommendation to buy or
+  sell anything. Trade at your own risk.
+- Prices can be delayed, incomplete or wrong. They come from free sources, some of them unofficial (Yahoo
+  Finance's chart data is not an official service and may change or stop working at any time). Exchange futures
+  from Yahoo are about 10 minutes delayed. Always check prices with your broker before acting on them.
+- Pricing only: Candlewick can't place trades or see balances. Schwab keys, if you add them, stay on your own
+  computer.
+- Not affiliated with, endorsed by or connected to Yahoo, Charles Schwab, Binance, Hyperliquid, ntfy, Financial
+  Modeling Prep or the U.S. Treasury. Their names belong to their owners and are used only to say where data
+  comes from.
+- Provided "as is", without warranty of any kind. See LICENSE.txt (MIT License).

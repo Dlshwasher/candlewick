@@ -2574,6 +2574,7 @@
       if (gridOn) {
         gridOn = false;
         $('#app').classList.remove('grid-mode');
+        state.sidebar = true; applySidebar(); // the watchlist comes back with the single chart
         if (Sync.followFrames) Sync.followFrames(false);
         load();
       }
@@ -2597,6 +2598,7 @@
       if (unsubKlines) { unsubKlines(); unsubKlines = null; }
       engine.setStatus(null);
       $('#app').classList.add('grid-mode');
+      state.sidebar = false; applySidebar(); // more room for the charts; the watchlist button still opens it
       if (Sync.followFrames) Sync.followFrames(true);
       $('#conn').className = 'conn live';
     }
