@@ -1279,7 +1279,9 @@
     tickerUnsubs = [
       DataFeed.binance.subscribeTickers(infos.filter((i) => i.source === 'binance'), onTick),
       DataFeed.sim.subscribeTickers(infos.filter((i) => i.source === 'sim'), onTick),
-      DataFeed.yahoo.subscribeTickers(infos.filter((i) => i.source === 'yahoo'), onTick),
+      // Stocks, ETFs and indexes come from Schwab while it's connected (DataFeed.for picks), otherwise Yahoo.
+      DataFeed.yahoo.subscribeTickers(infos.filter((i) => i.source === 'yahoo' && DataFeed.for(i) === DataFeed.yahoo), onTick),
+      DataFeed.schwabStocks.subscribeTickers(infos.filter((i) => i.source === 'yahoo' && DataFeed.for(i) === DataFeed.schwabStocks), onTick),
       DataFeed.hyperliquid.subscribeTickers(infos.filter((i) => i.source === 'hyperliquid'), onTick),
       DataFeed.treasury.subscribeTickers(infos.filter((i) => i.source === 'treasury'), onTick),
     ];
@@ -1863,13 +1865,21 @@
     const soon = s.connected && s.signInExpires * 1000 - Date.now() < SCHWAB_WARN_MS;
     b.className = 'sb-btn' + (s.connected ? (soon ? ' warn' : ' on') : '');
     b.textContent = s.connected ? (soon ? 'Schwab: sign in again soon' : 'Schwab connected') : 'Connect Schwab';
-    b.title = s.connected ? `Live futures from your Schwab account. Sign-in lasts until ${fmtTime(s.signInExpires * 1000)}.` : 'Live futures prices from your own Schwab account (pricing only)';
+    b.title = s.connected ? `Live prices for stocks, ETFs, indexes and futures from your Schwab account. Sign-in lasts until ${fmtTime(s.signInExpires * 1000)}.` : 'Live prices for stocks, ETFs, indexes and futures from your own Schwab account (pricing only)';
   }
   async function refreshSchwab() {
     let s = null;
     try { if (DataFeed.schwab && !window.CANDLEWICK_WP) s = await DataFeed.schwab.status(); } catch (_) {}
     showSchwab(s);
+    DataFeed.schwabStocks.setOn(!!(s && s.connected)); // stocks/ETFs/indexes from Schwab while connected
     return s;
+  }
+  // Schwab connected or disconnected (or its sign-in ran out): reload the chart and watchlist from the other source.
+  function onSchwabStocks(on) {
+    subscribeTickers();
+    followActiveSymbol();
+    if (symbolInfo(state.symbol).source === 'yahoo' || symbolInfo(state.symbol).under) load();
+    toast(on ? 'Stocks, ETFs and indexes now use live prices from Schwab.' : 'Stocks, ETFs and indexes now use Yahoo Finance prices.', 'info', 5000);
   }
   const schwabChecked = refreshSchwab();
 
@@ -2475,19 +2485,19 @@
   engine.setIndicators(state.indicators);
   applyPF();
   renderWatchlist();
-  subscribeTickers();
   tick();
-  // Schwab live futures are hidden until a Schwab connection exists. A chart left on one switches to the same
-  // contract from Yahoo (e.g. /CL -> CL=F).
-  // Waits for the (local, quick) Schwab status check first, or a connected user would be switched too.
-  if (state.symbol.startsWith('SCH:')) {
-    schwabChecked.then(() => {
-      if (!schwabReady) {
-        const alt = symbolInfo(state.symbol).yahoo;
-        if (alt) { toast(`${disp(state.symbol)} needs a Schwab connection, so this chart now shows ${alt} (same contract, ~10 min delayed).`, 'info', 9000); state.symbol = alt; }
-      }
-      load();
-    });
-  } else load();
+  // Waits for the (local, quick) Schwab status check first: it decides where stock prices come from (Schwab when
+  // connected, else Yahoo), and a chart left on a Schwab future switches to the same contract from Yahoo (e.g.
+  // /CL -> CL=F) only when there's no connection.
+  // (At most 3 s: if the check answers later, onSchwabStocks switches sources then.)
+  Promise.race([schwabChecked, new Promise((r) => setTimeout(r, 3000))]).then(() => {
+    if (state.symbol.startsWith('SCH:') && !schwabReady) {
+      const alt = symbolInfo(state.symbol).yahoo;
+      if (alt) { toast(`${disp(state.symbol)} needs a Schwab connection, so this chart now shows ${alt} (same contract, ~10 min delayed).`, 'info', 9000); state.symbol = alt; }
+    }
+    DataFeed.schwabStocks.onChange = onSchwabStocks; // from now on, connecting/disconnecting switches sources
+    subscribeTickers();
+    load();
+  });
   setTimeout(askSyncChoice, 600); // only shows if this browser's settings and the saved ones need a decision
 })();

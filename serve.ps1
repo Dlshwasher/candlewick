@@ -361,9 +361,9 @@ function Invoke-SchwabRoute($ctx) {
       }
       '/schwab/quotes' {
         $syms = [string]$req.QueryString['symbols']
-        if ($syms -notmatch '^[A-Za-z0-9/.,^=\-]{1,400}$') { Send-Json $res @{ error = 'bad symbols' } 400; return }
+        if ($syms -notmatch '^[A-Za-z0-9/.,^=$\-]{1,2000}$') { Send-Json $res @{ error = 'bad symbols' } 400; return }
         $s = Get-SchwabSession
-        $r = Invoke-Http 'GET' "$schwabApi/marketdata/v1/quotes?symbols=$([Uri]::EscapeDataString($syms))&fields=quote,reference" @{ Authorization = "Bearer $($s.accessToken)" }
+        $r = Invoke-Http 'GET' "$schwabApi/marketdata/v1/quotes?symbols=$([Uri]::EscapeDataString($syms))&fields=quote,reference,regular" @{ Authorization = "Bearer $($s.accessToken)" }
         if ($r.Status -eq 401) { throw 'NOT_CONNECTED' }
         $res.StatusCode = $r.Status
         Send-Bytes $res ([Text.Encoding]::UTF8.GetBytes($r.Text)) 'application/json; charset=utf-8' $false
@@ -375,6 +375,20 @@ function Invoke-SchwabRoute($ctx) {
         if ($sym -notmatch '^/[A-Za-z0-9]{1,8}$' -or $freq -notin '1', '5', '10', '15', '30' -or $start -notmatch '^\d{10,14}$' -or $end -notmatch '^\d{10,14}$') { Send-Json $res @{ error = 'bad request' } 400; return }
         $s = Get-SchwabSession
         $r = Invoke-Http 'GET' "$schwabApi/marketdata/v1/pricehistory?symbol=$([Uri]::EscapeDataString($sym))&periodType=day&frequencyType=minute&frequency=$freq&startDate=$start&endDate=$end&needExtendedHoursData=true" @{ Authorization = "Bearer $($s.accessToken)" }
+        if ($r.Status -eq 401) { throw 'NOT_CONNECTED' }
+        $res.StatusCode = $r.Status
+        Send-Bytes $res ([Text.Encoding]::UTF8.GetBytes($r.Text)) 'application/json; charset=utf-8' $false
+      }
+      # Price history for a stock, ETF or index (AAPL, BRK/B, $SPX): Schwab pricehistory, regular hours only.
+      # type: minute (freq 1/5/10/15/30), daily or weekly (freq 1). start/end: ms.
+      '/schwab/bars' {
+        $sym = [string]$req.QueryString['symbol']; $type = [string]$req.QueryString['type']; $freq = [string]$req.QueryString['freq']
+        $start = [string]$req.QueryString['start']; $end = [string]$req.QueryString['end']
+        $okFreq = ($type -eq 'minute' -and $freq -in '1', '5', '10', '15', '30') -or ($type -in 'daily', 'weekly' -and $freq -eq '1')
+        if ($sym -notmatch '^\$?[A-Za-z0-9./]{1,12}$' -or -not $okFreq -or $start -notmatch '^\d{10,14}$' -or $end -notmatch '^\d{10,14}$') { Send-Json $res @{ error = 'bad request' } 400; return }
+        $period = if ($type -eq 'minute') { 'day' } else { 'year' }
+        $s = Get-SchwabSession
+        $r = Invoke-Http 'GET' "$schwabApi/marketdata/v1/pricehistory?symbol=$([Uri]::EscapeDataString($sym))&periodType=$period&frequencyType=$type&frequency=$freq&startDate=$start&endDate=$end&needExtendedHoursData=false" @{ Authorization = "Bearer $($s.accessToken)" }
         if ($r.Status -eq 401) { throw 'NOT_CONNECTED' }
         $res.StatusCode = $r.Status
         Send-Bytes $res ([Text.Encoding]::UTF8.GetBytes($r.Text)) 'application/json; charset=utf-8' $false

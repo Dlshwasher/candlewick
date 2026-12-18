@@ -465,6 +465,11 @@
     const [y, mo, d] = nyClock(t + FUT_SHIFT).date.split('-').map(Number), u = Date.UTC(y, mo - 1, d);
     return nyClock(u + 4 * 36e5).min === 0 ? u + 4 * 36e5 : u + 5 * 36e5;
   }
+  // UTC time of a New York wall-clock time (min = minutes after midnight) on a calendar date (mo 1-12), either side of DST.
+  function nyAt(y, mo, d, min) {
+    const u = Date.UTC(y, mo - 1, d) + min * 60e3;
+    return nyClock(u + 4 * 36e5).min === min ? u + 4 * 36e5 : u + 5 * 36e5;
+  }
   /* Yahoo's previousClose for a futures contract is the settlement of the session before the live one, until the
    * live session settles in the afternoon (1-4 PM New York time, depending on the contract). From then until the next
    * session opens at 6 PM it is the live session's own settlement (seen 2026-12-17 17:52: NQ=F gave 27668, today's
@@ -1316,6 +1321,227 @@
     async disconnect() { await schwabApi('/schwab/disconnect', { method: 'POST', body: '{}' }); this.stream.reset(); }
   }
 
+  /* ---------- Stocks, ETFs and US indexes from Schwab (when a Schwab account is connected) ----------
+   * DataFeed.for() sends Yahoo stock/ETF/index symbols here while Schwab is connected (the app turns this on and off
+   * from /schwab/status, and reloads the chart and watchlist when it changes). History: Schwab pricehistory, regular
+   * hours (1-30 minute bars back ~8 months, 1-minute ~7 weeks, daily back decades). 1H/4H are built from 30-minute
+   * bars. Live: Schwab quotes every 3 s, one request for every symbol on screen. Bar times follow Yahoo's (daily
+   * 9:30 New York, weekly Monday 00:00, hourly from 9:30), so drawings stay put when switching sources. Anything
+   * Schwab can't answer (unknown symbol, older pages it doesn't have, errors) comes from Yahoo instead. */
+  const SCH_EQ = {
+    '1m': { type: 'minute', freq: 1, span: 5 * 864e5 },
+    '5m': { type: 'minute', freq: 5, span: 30 * 864e5 },
+    '15m': { type: 'minute', freq: 15, span: 60 * 864e5 },
+    '30m': { type: 'minute', freq: 30, span: 90 * 864e5 },
+    '1h': { type: 'minute', freq: 30, span: 180 * 864e5, hours: 1 },
+    '4h': { type: 'minute', freq: 30, span: 365 * 864e5, hours: 4 },
+    '1d': { type: 'daily', freq: 1, span: 3650 * 864e5 },
+    '1w': { type: 'weekly', freq: 1, span: 7300 * 864e5 },
+  };
+  const SCH_IDX = { '^GSPC': '$SPX', '^SPX': '$SPX', '^NDX': '$NDX', '^IXIC': '$COMPX', '^DJI': '$DJI', '^RUT': '$RUT', '^VIX': '$VIX', '^XSP': '$XSP' };
+  const ymd = (date) => date.split('-').map(Number);
+
+  class SchwabStockFeed {
+    constructor() {
+      this.label = 'Schwab';
+      this.on = false;          // a Schwab account is connected
+      this.onChange = null;     // set by the app: called with true/false when that changes
+      this.bad = new Set();     // Yahoo symbols Schwab doesn't know (they stay on Yahoo)
+      this.meta = {};           // Yahoo symbol -> latest Schwab quote
+      this.watchers = new Map(); // Schwab symbol -> Set of quote callbacks
+      this.polling = false;
+    }
+
+    setOn(v) { v = !!v; if (v === this.on) return; this.on = v; if (this.onChange) this.onChange(v); }
+
+    // Schwab's symbol for a Yahoo stock/ETF/index symbol (BRK-B -> BRK/B, ^GSPC -> $SPX), or null to use Yahoo.
+    symbolFor(info) {
+      if (!this.on || !info || info.source !== 'yahoo' || info.under || this.bad.has(info.symbol)) return null;
+      const s = info.symbol;
+      if (SCH_IDX[s]) return SCH_IDX[s];
+      if (info.type && !['stock', 'etf', 'fund'].includes(info.type)) return null;
+      return /^[A-Z][A-Z0-9]{0,5}(-[A-Z])?$/.test(s) ? s.replace('-', '/') : null;
+    }
+
+    async bars(sym, cfg, start, end) {
+      const r = await schwabApi(`/schwab/bars?symbol=${encodeURIComponent(sym)}&type=${cfg.type}&freq=${cfg.freq}&start=${Math.floor(start)}&end=${Math.floor(end)}`);
+      if (r.status === 401) { this.setOn(false); throw new Error('Schwab sign-in needed'); }
+      if (!r.ok) throw new Error('Schwab returned ' + r.status);
+      const j = await r.json();
+      let out = (j.candles || []).map((c) => ({ t: c.datetime, o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +c.volume || 0 }));
+      if (cfg.type !== 'minute') {
+        // Schwab stamps days and weeks at midnight Central time: use the date, at Yahoo's time of day.
+        out = out.map((b) => { const x = new Date(b.t + 12 * 36e5); return { ...b, t: nyAt(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate(), cfg.type === 'daily' ? 570 : 0) }; });
+      } else if (cfg.hours) {
+        out = this.hours(out);
+        if (cfg.hours === 4) out = DataFeed.yahoo.agg(out, 4, -5 * 3600);
+      }
+      return out;
+    }
+
+    // Hourly bars from 30-minute ones, starting at 9:30 New York time like Yahoo's.
+    hours(bars) {
+      const out = [];
+      let key = null, cur = null;
+      for (const b of bars) {
+        const c = nyClock(b.t), slot = Math.floor((c.min - 570) / 60), k = c.date + '|' + slot;
+        if (k !== key) { key = k; const [y, mo, d] = ymd(c.date); cur = { ...b, t: nyAt(y, mo, d, 570 + slot * 60) }; out.push(cur); }
+        else { cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.v += b.v; }
+      }
+      return out;
+    }
+
+    async history(info, interval, opts = {}) {
+      const sym = this.symbolFor(info), cfg = SCH_EQ[interval];
+      const yahoo = () => DataFeed.yahoo.history(info, interval, opts);
+      if (!sym || !cfg) return yahoo();
+      const end = opts.endTime ? opts.endTime - 1 : Date.now();
+      let bars;
+      try { bars = await this.bars(sym, cfg, end - cfg.span, end); } catch (_) { return yahoo(); }
+      if (!bars.length) return yahoo(); // e.g. older than Schwab keeps
+      // Yahoo supplies the full company name (Schwab's is upper case), once per new symbol.
+      if (!opts.endTime && symbolInfo(info.symbol).name === info.symbol) await DataFeed.yahoo.chart(info.symbol, 'interval=1d&range=1d').catch(() => {});
+      return bars;
+    }
+
+    // One quote request every 3 s for every Schwab symbol on screen (chart and watchlist). Paused while hidden.
+    watch(sym, fn) {
+      if (!this.watchers.has(sym)) this.watchers.set(sym, new Set());
+      this.watchers.get(sym).add(fn);
+      if (!this.polling) { this.polling = true; this.poll(); }
+      return () => { const s = this.watchers.get(sym); if (s) { s.delete(fn); if (!s.size) this.watchers.delete(sym); } };
+    }
+
+    async poll() {
+      const syms = [...this.watchers.keys()];
+      if (!syms.length) { this.polling = false; return; }
+      let delay = 3000;
+      if (global.document && document.hidden) delay = 1000;
+      else {
+        try {
+          const r = await schwabApi('/schwab/quotes?symbols=' + encodeURIComponent(syms.join(',')));
+          if (r.status === 401) { this.setOn(false); delay = 30000; }
+          else if (r.ok) {
+            const j = await r.json(), invalid = (j.errors && j.errors.invalidSymbols) || [];
+            for (const s of syms) {
+              const fns = this.watchers.get(s), q = j[s];
+              if (fns) [...fns].forEach((f) => { try { f(q || null, invalid.includes(s)); } catch (_) {} });
+            }
+          } else delay = 10000;
+        } catch (_) { delay = 10000; }
+      }
+      setTimeout(() => this.poll(), delay);
+    }
+
+    static price(q) {
+      const rg = q.regular || {}, qt = q.quote || {};
+      return rg.regularMarketLastPrice != null ? rg.regularMarketLastPrice : qt.lastPrice;
+    }
+
+    isOpenNow(q) {
+      const c = nyClock(Date.now());
+      if (!c.weekday || c.min < 570 || c.min >= 960) return false;
+      const t = (q.regular && q.regular.regularMarketTradeTime) || (q.quote && q.quote.tradeTime);
+      return !(t && c.min > 600 && nyClock(t).date !== c.date); // no trade yet today well after the open: a holiday
+    }
+
+    // Pre-market / after-hours / overnight price, in the same shape as YahooFeed.extended().
+    extended(q) {
+      if (!q || !q.quote || !q.regular) return null;
+      const reg = q.regular.regularMarketLastPrice, price = q.quote.lastPrice;
+      if (reg == null || price == null || price === reg) return null;
+      const c = nyClock(Date.now());
+      if (c.weekday && c.min >= 570 && c.min < 960) return null;
+      const label = c.weekday && c.min >= 240 && c.min < 570 ? 'Pre-market' : c.weekday && c.min >= 960 && c.min < 1200 ? 'After hours' : 'Overnight';
+      return { price, label, change: price - reg, pct: ((price - reg) / reg) * 100 };
+    }
+
+    subscribeTickers(infos, onTick) {
+      const offs = [];
+      const toYahoo = (list) => { if (list.length) offs.push(DataFeed.yahoo.subscribeTickers(list, onTick)); };
+      toYahoo(infos.filter((i) => !this.symbolFor(i)));
+      for (const info of infos.filter((i) => this.symbolFor(i))) {
+        let handed = false;
+        offs.push(this.watch(this.symbolFor(info), (q, invalid) => {
+          if (handed) return;
+          if (invalid) { handed = true; this.bad.add(info.symbol); toYahoo([info]); return; }
+          if (!q || !q.quote) return;
+          this.meta[info.symbol] = q;
+          const qt = q.quote, last = SchwabStockFeed.price(q);
+          if (last == null) return;
+          const prev = qt.closePrice != null ? qt.closePrice : null;
+          onTick({
+            symbol: info.symbol, last, open: prev, prevClose: prev, high: qt.highPrice, low: qt.lowPrice, vol: qt.totalVolume || 0,
+            exchange: q.reference && q.reference.exchangeName, marketOpen: this.isOpenNow(q), ext: this.extended(q), source: 'schwab',
+          });
+        }));
+      }
+      return () => offs.forEach((u) => u && u());
+    }
+
+    subscribeKlines(info, interval, lastBar, onBar, onStatus, onExt) {
+      const sym = this.symbolFor(info), cfg = SCH_EQ[interval];
+      if (!sym || !cfg) return DataFeed.yahoo.subscribeKlines(info, interval, lastBar, onBar, onStatus, onExt);
+      const daily = cfg.type === 'daily', weekly = cfg.type === 'weekly';
+      const step = cfg.hours ? cfg.hours * 60 : cfg.type === 'minute' ? cfg.freq : 0; // minutes per intraday bar
+      let bar = { ...lastBar }, lastVol = null, stopped = false, timer = null, yahooOff = null;
+      // The candle a regular-hours trade at time t belongs to (null outside regular hours).
+      const slotOf = (t) => {
+        const c = nyClock(t);
+        let min = c.min;
+        if (min >= 960 && min < 1000) min = 959; // the closing print, stamped 4:00 PM
+        if (!c.weekday || min < 570 || min >= 960) return null;
+        let [y, mo, d] = ymd(c.date);
+        if (daily) return nyAt(y, mo, d, 570);
+        if (weekly) {
+          const m = new Date(Date.UTC(y, mo - 1, d) - ((new Date(Date.UTC(y, mo - 1, d)).getUTCDay() + 6) % 7) * 864e5);
+          return nyAt(m.getUTCFullYear(), m.getUTCMonth() + 1, m.getUTCDate(), 0);
+        }
+        return nyAt(y, mo, d, 570 + Math.floor((min - 570) / step) * step);
+      };
+      const unwatch = this.watch(sym, (q, invalid) => {
+        if (stopped) return;
+        if (invalid) { // Schwab doesn't know it: Yahoo from here on
+          this.bad.add(info.symbol); stopped = true; clearTimeout(timer); unwatch();
+          yahooOff = DataFeed.yahoo.subscribeKlines(info, interval, bar, onBar, onStatus, onExt);
+          return;
+        }
+        if (!q || !q.quote) return;
+        this.meta[info.symbol] = q;
+        if (onExt) onExt(this.extended(q));
+        if (onStatus) onStatus(this.isOpenNow(q) ? 'live' : 'closed');
+        const px = SchwabStockFeed.price(q), t = (q.regular && q.regular.regularMarketTradeTime) || q.quote.tradeTime;
+        const slot = px != null && t ? slotOf(t) : null;
+        if (slot == null || slot < bar.t) return;
+        if (slot > bar.t) { bar = { t: slot, o: px, h: px, l: px, c: px, v: 0 }; lastVol = null; }
+        else { bar.c = px; bar.h = Math.max(bar.h, px); bar.l = Math.min(bar.l, px); }
+        const tv = +q.quote.totalVolume || 0;
+        if (daily) bar.v = Math.max(bar.v, tv);
+        else if (!weekly) { if (lastVol != null && tv > lastVol) bar.v += tv - lastVol; lastVol = tv; }
+        onBar({ ...bar });
+      });
+      // Quotes can miss a candle's true high, low and volume: every 20 s, re-read the latest candles and correct them.
+      const correct = async () => {
+        if (stopped) return;
+        if (!(global.document && document.hidden)) {
+          try {
+            const back = daily ? 4 * 864e5 : weekly ? 21 * 864e5 : cfg.hours ? 864e5 + 8 * 36e5 : Math.max(10 * 60e3, 3 * step * 60e3);
+            const sb = await this.bars(sym, cfg, bar.t - back, Date.now());
+            for (const b of sb || []) {
+              if (stopped || b.t < bar.t) continue;
+              if (b.t === bar.t) { bar.o = b.o; bar.h = Math.max(bar.h, b.h); bar.l = Math.min(bar.l, b.l); bar.v = Math.max(bar.v, b.v); }
+              else bar = { ...b };
+              onBar({ ...bar });
+            }
+          } catch (_) { /* the quotes keep the chart moving */ }
+        }
+        if (!stopped) timer = setTimeout(correct, 20000);
+      };
+      timer = setTimeout(correct, 20000);
+      return () => { stopped = true; clearTimeout(timer); unwatch(); if (yahooOff) yahooOff(); };
+    }
+  }
+
   /* ---------- U.S. Treasury yields: official daily par yield curve (home.treasury.gov via serve.ps1 /ust/<year>) ----------
    * End-of-day only (published each business day after the close), so every interval shows daily bars (weekly on 1W).
    * Used for maturities Yahoo doesn't carry (2-year, 20-year). Bars: open = previous close, close = that day's yield. */
@@ -1565,7 +1791,12 @@
     yahoo: new YahooFeed(),
     hyperliquid: new HyperliquidFeed(),
     schwab: new SchwabFeed(),
-    for(info) { return info.under ? invertFeed(info) : this[info.source] || this.binance; },
+    schwabStocks: new SchwabStockFeed(),
+    for(info) {
+      if (info.under) return invertFeed(info);
+      if (info.source === 'yahoo' && this.schwabStocks.symbolFor(info)) return this.schwabStocks;
+      return this[info.source] || this.binance;
+    },
   };
 
   global.CW = { INTERVALS, IV, SYMBOLS, DEFAULT_WATCHLIST, STOCK_DEFAULTS, FUTURES_DEFAULTS, symbolInfo, inverse, learn, looksCrypto, tagFor, assetClasses, DataFeed };

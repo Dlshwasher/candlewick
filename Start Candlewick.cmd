@@ -2,7 +2,7 @@
 rem Candlewick launcher: starts the local server if it isn't already running, then opens the app in your browser.
 rem The server runs in a minimized window titled "Candlewick server". Close that window to stop it.
 setlocal
-set "PORT=8080"
+set "PORT=8090"
 
 call :isup
 if not errorlevel 1 goto open

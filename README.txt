@@ -10,7 +10,7 @@ Getting started
    Right-click the zip > Extract All. Don't run it from inside the zip.
 2. Double-click "Start Candlewick.cmd".
    A small minimized window called "Candlewick server" starts, and the app opens in your web browser
-   at http://localhost:8080. Leave that window open while you use Candlewick; close it to stop.
+   at http://localhost:8090. Leave that window open while you use Candlewick; close it to stop.
 3. Optional: right-click "Start Candlewick.cmd" > Send to > Desktop (create shortcut), and give the
    shortcut the icon candlewick.ico (shortcut Properties > Change Icon).
 
@@ -30,9 +30,11 @@ Data
 - US Treasury yields: home.treasury.gov.
 All free; no accounts or keys needed.
 
-Optional: live futures from Schwab
-----------------------------------
-If you have a Schwab account, you can get live futures quotes and option chains. You need your own
+Optional: live prices from Schwab
+---------------------------------
+If you have a Schwab account, you can get live prices for stocks, ETFs, US indexes and futures, plus
+option chains. Once Schwab is connected, stock and index charts and the watchlist switch to Schwab by
+themselves (and back to Yahoo if you disconnect). You need your own
 free developer app at developer.schwab.com (product "Market Data Production", callback URL
 https://127.0.0.1). Then, in a PowerShell window in this folder, run:
 
