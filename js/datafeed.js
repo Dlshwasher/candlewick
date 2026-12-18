@@ -662,7 +662,11 @@
       const pc = (hr.meta && hr.meta.previousClose) || meta.previousClose;
       sess.forEach((s, k) => {
         const i = at.get(s.t), live = s.t === liveT;
-        if (i != null && (live || (!off(out[i].h, s.h) && !off(out[i].l, s.l)))) return; // Yahoo's bar is right
+        // Yahoo's bar is right when its high/low match the hourly session. The live session's bar is also checked
+        // for its open (seen 2026-12-17 19:41: after 6 PM, Yahoo's new NQ=F/ES=F/RTY=F day kept the previous
+        // session's open), but only when hourly bars cover it (a quote-only session has nothing to check against).
+        const ok = (b) => !off(b.h, s.h) && !off(b.l, s.l) && (!live || !off(b.o, s.o));
+        if (i != null && ((live && s.first == null) || ok(out[i]))) return;
         const bar = { t: s.t, o: s.o, h: s.h, l: s.l, c: s.c, v: s.v };
         const settle = !live && sess[k + 1] && sess[k + 1].t === liveT ? futSettle(pc, bar, qt) : null;
         if (settle) bar.c = settle;
