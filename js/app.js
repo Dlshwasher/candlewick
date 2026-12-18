@@ -1131,7 +1131,8 @@
     document.documentElement.dataset.theme = state.theme;
     engine.setTheme(state.theme);
     const grid = state.opts.grid == null ? ChartEngine.THEMES[state.theme].grid !== 'rgba(0,0,0,0)' : state.opts.grid;
-    engine.setAppearance(state.colors[state.theme] || {}, { ...state.opts, grid });
+    // Charts in the Grids view leave out the big faded ticker behind the candles (the chart's own top bar names it).
+    engine.setAppearance(state.colors[state.theme] || {}, { ...state.opts, grid, ...(IN_CELL ? { watermark: false } : {}) });
     engine.setType(state.type);
     typeSel.value = state.type;
     engine.setMagnet(state.magnet);

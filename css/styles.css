@@ -169,6 +169,9 @@ svg { flex: none; }
 .cw-cell .topbar { padding: 0 4px; gap: 2px; }
 .cw-cell .tb-btn, .cw-cell .tb-select { height: 28px; }
 .cw-cell .symbol-btn { min-width: 0; }
+/* Grids view: no legends over the candles or the indicator panes (symbol / OHLC / change line and indicator labels);
+   the chart's top bar shows the ticker, and indicators are switched from Indicators in that top bar. No bottom bar either. */
+.cw-cell .legend, .cw-cell .panebar { display: none !important; }
 #singleBtn { display: none; }
 .grid-mode #singleBtn { display: inline-flex; }
 /* Saved views: the list that opens when the pointer rests on the Grids button */
