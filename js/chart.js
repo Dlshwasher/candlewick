@@ -2267,7 +2267,10 @@
       let price = main.v(p.y);
       const g = this._pf();
       if (g) { // P&F: snaps to the column; with the magnet on, to the middle of the box too
-        if (this.magnet) price = g.priceOf(Math.floor(g.rowOf(price)) + 0.5);
+        // ...except price levels (horizontal lines and rays, alerts), which lock onto the nearest box edge.
+        const type = this.draft ? this.draft.type : this.drag && this.drag.kind === 'handle' ? this.drag.d.type : this.tool;
+        const level = type === 'hline' || type === 'hray' || type === 'alert';
+        if (this.magnet) price = g.priceOf(level ? Math.round(g.rowOf(price)) : Math.floor(g.rowOf(price)) + 0.5);
         return { t: this.indexToTime(i), p: price };
       }
       this._snapHit = null;
@@ -2617,6 +2620,8 @@
             if (d.touch && !d.moved && Math.hypot(p.x - d.x0, p.y - d.y0) < 7) break;
             const cur = this._rawPt(p), di = Math.round(cur.i - d.start.i), dp = cur.p - d.start.p;
             d.d.points = d.orig.map((q) => ({ t: this.indexToTime(this.timeToIndex(q.t) + di), p: q.p + dp }));
+            const g = this._pf(), ty = d.d.type; // P&F + magnet: a dragged price level stays on a box edge
+            if (g && this.magnet && (ty === 'hline' || ty === 'hray' || ty === 'alert')) d.d.points = d.d.points.map((q) => ({ ...q, p: g.priceOf(Math.round(g.rowOf(q.p))) }));
             d.moved = true;
             break;
           }
