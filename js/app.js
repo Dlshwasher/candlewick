@@ -1015,17 +1015,82 @@
     { id: 'grey', name: 'Grey', desc: 'Soft grey, blue and red' },
     { id: 'light', name: 'Light', desc: 'Clean white' },
     { id: 'dark', name: 'Dark', desc: 'Charcoal' },
-    { id: 'classic', name: 'Classic', desc: 'Warm paper, black wicks' },
+    { id: 'classic', name: 'Classic', desc: 'Warm parchment, sienna accents' },
     { id: 'traditional', name: 'Traditional', desc: 'Black & white, hollow ups' },
-    { id: 'modern', name: 'Modern', desc: 'Navy, mint & coral' },
+    { id: 'modern', name: 'Modern', desc: 'Zinc, blue & amber, color-blind friendly' },
     { id: 'ocean', name: 'Ocean', desc: 'Blue/orange, color-blind friendly' },
     { id: 'terminal', name: 'Night Trader', desc: 'Black & amber, monospace' }, // id kept so saved choices still work
+    { id: 'sunset', name: 'Sunset', desc: 'Dusk sky, sun-orange & lavender' },
+    { id: 'neon', name: 'Neon', desc: 'Ultraviolet, lime & pink' },
+    { id: 'custom', name: 'Custom', desc: 'Your own colors' },
   ];
   const themeName = (id) => (THEME_LIST.find((t) => t.id === id) || { name: cap(id) }).name;
+  // A theme's own colors (Custom is worked out from the five colors the user picked).
+  const baseTheme = (id) => (id === 'custom' ? ChartEngine.customTheme(state.colors.custom) : ChartEngine.THEMES[id] || ChartEngine.THEMES.dark);
+  const customColors = () => ({ ...ChartEngine.CUSTOM_DEFAULT, ...(state.colors.custom || {}) });
+  // Custom theme: the rest of the screen (panels, borders, buttons) follows the picked colors via CSS variables.
+  const CUSTOM_VARS = ['--bg', '--panel', '--panel2', '--border', '--text', '--muted', '--hover', '--accent', '--accent-weak', '--on-accent', '--up', '--down', '--shadow'];
+  function applyCustomVars() {
+    const st = document.documentElement.style;
+    if (state.theme !== 'custom') { CUSTOM_VARS.forEach((v) => st.removeProperty(v)); st.removeProperty('color-scheme'); return; }
+    const c = customColors(), { mix, rgba, isDark } = ChartEngine.color, dark = isDark(c.bg);
+    const vars = {
+      '--bg': c.bg, '--panel': mix(c.bg, c.text, 0.03), '--panel2': mix(c.bg, c.text, 0.07), '--border': mix(c.bg, c.text, 0.16),
+      '--text': c.text, '--muted': mix(c.text, c.bg, 0.4), '--hover': mix(c.bg, c.text, 0.1),
+      '--accent': c.accent, '--accent-weak': rgba(c.accent, 0.16), '--on-accent': isDark(c.accent) ? '#ffffff' : '#111111',
+      '--up': c.up, '--down': c.down, '--shadow': `0 16px 48px rgba(0, 0, 0, ${dark ? 0.55 : 0.18})`,
+    };
+    Object.entries(vars).forEach(([k, v]) => st.setProperty(k, v));
+    st.setProperty('color-scheme', dark ? 'dark' : 'light');
+  }
+
+  // Custom theme editor: five colors, applied and saved as you pick them (no Save button). "Start from" copies
+  // another theme's colors as a starting point.
+  function openCustomTheme() {
+    closeCtx();
+    if (themePopClose) themePopClose();
+    if (state.theme !== 'custom') { state.theme = 'custom'; applyTheme(); saveState(); }
+    const body = el('div', 'form settings');
+    const FIELDS = [['bg', 'Background'], ['text', 'Text'], ['accent', 'Accent (lines, buttons)'], ['up', 'Up candles'], ['down', 'Down candles']];
+    const render = () => {
+      const c = customColors();
+      body.innerHTML =
+        `<p class="note">Pick your colors; the chart and the whole screen change as you go, and it's saved automatically.</p>` +
+        FIELDS.map(([k, label]) => `<label class="f-row"><span>${label}</span><input type="color" data-cc="${k}" value="${c[k]}"></label>`).join('') +
+        `<label class="f-row"><span>Start from</span><select data-from><option value="">Pick a theme…</option>${THEME_LIST.filter((t) => t.id !== 'custom').map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` +
+        `<div class="f-foot"><button class="btn" data-reset>Reset</button><span class="spacer"></span><button class="btn primary" data-done>Done</button></div>`;
+    };
+    const save = (c) => {
+      // A fresh palette replaces any wick colors set in Chart settings, so the wicks follow the new candles.
+      state.colors = { ...state.colors, custom: c };
+      applyTheme(); saveState();
+    };
+    body.addEventListener('input', (e) => {
+      const k = e.target.dataset.cc;
+      if (!k) return;
+      const c = { ...(state.colors.custom || {}), [k]: e.target.value };
+      if (k === 'up') delete c.upWick;
+      if (k === 'down') delete c.downWick;
+      save(c);
+    });
+    body.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-from]') || !e.target.value) return;
+      const T = { ...ChartEngine.THEMES[e.target.value], ...(state.colors[e.target.value] || {}) };
+      save({ bg: T.bg, text: T.strong, accent: T.line, up: T.up, down: T.down });
+      render();
+    });
+    body.addEventListener('click', (e) => {
+      if (e.target.closest('[data-reset]')) { save({ ...ChartEngine.CUSTOM_DEFAULT }); render(); }
+      else if (e.target.closest('[data-done]')) closeModal();
+    });
+    render();
+    openModal('Custom theme', body);
+    body.closest('.modal-back').classList.add('soft');
+  }
 
   // Small preview: background, a grid line, and a run of candles in the theme's (customized) colors.
   function themePreview(id) {
-    const T = { ...ChartEngine.THEMES[id] }, o = state.colors[id] || {};
+    const T = { ...baseTheme(id) }, o = state.colors[id] || {};
     const up = o.up || T.up, dn = o.down || T.down, bg = o.bg || T.bg;
     const uw = o.upWick || (o.up ? o.up : T.upWick || T.up), dw = o.downWick || (o.down ? o.down : T.downWick || T.down);
     const seq = [[30, 18, 26, 22, 1], [26, 14, 20, 16, 1], [20, 12, 22, 14, 0], [24, 10, 14, 12, 1], [16, 6, 12, 8, 1], [12, 8, 22, 10, 0], [22, 16, 30, 18, 0], [30, 22, 34, 26, 0]];
@@ -1037,7 +1102,8 @@
         `<rect x="${x - 4}" y="${top}" width="8" height="${Math.max(2, bot - top)}" fill="${hollow ? bg : col}" stroke="${col}" stroke-width="${hollow ? 1 : 0}"/>`;
     }).join('');
     const grid = T.grid === 'rgba(0,0,0,0)' ? '' : `<line x1="0" y1="28" x2="130" y2="28" stroke="${T.grid}"/>`;
-    return `<svg viewBox="0 0 130 56" preserveAspectRatio="none"><rect width="130" height="56" fill="${bg}"/>${grid}${candles}</svg>`;
+    const sky = T.sky && !o.bg ? `<defs><linearGradient id="sky-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${T.sky[0]}"/><stop offset="1" stop-color="${T.sky[1]}"/></linearGradient></defs>` : '';
+    return `<svg viewBox="0 0 130 56" preserveAspectRatio="none">${sky}<rect width="130" height="56" fill="${sky ? `url(#sky-${id})` : bg}"/>${grid}${candles}</svg>`;
   }
 
   let themePopClose = null;
@@ -1048,7 +1114,8 @@
     const render = () => {
       pop.innerHTML = `<h4>Chart theme</h4><div class="theme-grid">${THEME_LIST.map((t) =>
         `<button class="theme-card${t.id === state.theme ? ' on' : ''}" data-theme-id="${t.id}">${themePreview(t.id)}<span class="tn">${esc(t.name)}</span><span class="td">${esc(t.desc)}</span></button>`).join('')}</div>` +
-        `<div class="theme-foot"><span class="note">Customize any theme's colors; changes are kept per theme.</span><button class="btn" data-custom>Customize…</button></div>`;
+        `<div class="theme-foot"><span class="note">Customize any theme's colors; changes are kept per theme.</span>` +
+        (state.theme === 'custom' ? `<button class="btn" data-edit-custom>Edit Custom…</button>` : '') + `<button class="btn" data-custom>Customize…</button></div>`;
     };
     render();
     document.body.appendChild(pop);
@@ -1057,7 +1124,13 @@
     pop.style.left = Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8)) + 'px';
     pop.addEventListener('click', (e) => {
       const card = e.target.closest('[data-theme-id]');
-      if (card) { state.theme = card.dataset.themeId; applyTheme(); saveState(); render(); return; }
+      if (card) {
+        const first = card.dataset.themeId === 'custom' && !state.colors.custom; // first time: open the editor
+        state.theme = card.dataset.themeId; applyTheme(); saveState(); render();
+        if (first) openCustomTheme();
+        return;
+      }
+      if (e.target.closest('[data-edit-custom]')) { openCustomTheme(); return; }
       if (e.target.closest('[data-custom]')) { themePopClose(); openChartSettings(); }
     });
     const outside = (e) => { if (!pop.contains(e.target) && !e.target.closest('#themeBtn')) themePopClose(); };
@@ -1129,6 +1202,7 @@
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   function applyTheme() {
     document.documentElement.dataset.theme = state.theme;
+    applyCustomVars();
     engine.setTheme(state.theme);
     const grid = state.opts.grid == null ? ChartEngine.THEMES[state.theme].grid !== 'rgba(0,0,0,0)' : state.opts.grid;
     // Charts in the Grids view leave out the big faded ticker behind the candles (the chart's own top bar names it).
@@ -2186,7 +2260,7 @@
   const NEW_TOOLS = TOOLS.filter((t) => DRAW_NAMES[t.id]).map((t) => t.id);
   const SWATCHES = ['#2196f3', '#1565c0', '#f44336', '#ff9800', '#fdd835', '#4caf50', '#9c27b0', '#00bcd4', '#000000', '#787b86', '#ffffff'];
   const ICONS = {
-    gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
+    gear: svg('<path d="M10.6 5.24L10.59 2.61L13.41 2.61L13.4 5.24A6.9 6.9 0 0 1 15.79 6.23L17.64 4.36L19.64 6.36L17.77 8.21A6.9 6.9 0 0 1 18.76 10.6L21.39 10.59L21.39 13.41L18.76 13.4A6.9 6.9 0 0 1 17.77 15.79L19.64 17.64L17.64 19.64L15.79 17.77A6.9 6.9 0 0 1 13.4 18.76L13.41 21.39L10.59 21.39L10.6 18.76A6.9 6.9 0 0 1 8.21 17.77L6.36 19.64L4.36 17.64L6.23 15.79A6.9 6.9 0 0 1 5.24 13.4L2.61 13.41L2.61 10.59L5.24 10.6A6.9 6.9 0 0 1 6.23 8.21L4.36 6.36L6.36 4.36L8.21 6.23A6.9 6.9 0 0 1 10.6 5.24Z"/><circle cx="12" cy="12" r="2.8"/>'),
     fx: svg('<path d="M3 17l5-6 4 4 8-10"/><path d="M3 21h18"/>'),
     reset: svg('<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7"/><path d="M4 4v4.7h4.7"/>'),
     eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
@@ -2414,7 +2488,7 @@
   /* ---------- chart settings ---------- */
   function openChartSettings() {
     closeCtx();
-    const before = JSON.stringify({ theme: state.theme, type: state.type, colors: state.colors, opts: state.opts, magnet: state.magnet });
+    let before = JSON.stringify({ theme: state.theme, type: state.type, colors: state.colors, opts: state.opts, magnet: state.magnet });
     let ok = false;
     const body = el('div', 'form settings');
     openModal('Chart settings', body, () => {
@@ -2423,7 +2497,7 @@
     body.closest('.modal-back').classList.add('soft');
 
     const colorOf = (k) => {
-      const b = ChartEngine.THEMES[state.theme], o = state.colors[state.theme] || {};
+      const b = baseTheme(state.theme), o = state.colors[state.theme] || {};
       if (o[k]) return o[k];
       if (k === 'upWick') return o.up || b.upWick || b.up;
       if (k === 'downWick') return o.down || b.downWick || b.down;
@@ -2452,7 +2526,14 @@
     }
     body.addEventListener('input', (e) => {
       const t = e.target;
-      if (t.dataset.k === 'theme') { state.theme = t.value; applyTheme(); render(); return; }
+      if (t.dataset.k === 'theme') {
+        // A new theme is saved straight away (no OK needed); other changes still wait for OK. Cancel keeps the theme.
+        state.theme = t.value;
+        const now = JSON.stringify({ theme: state.theme, type: state.type, colors: state.colors, opts: state.opts, magnet: state.magnet });
+        const keep = JSON.parse(before); keep.theme = state.theme; before = JSON.stringify(keep);
+        Object.assign(state, keep); saveState(); Object.assign(state, JSON.parse(now));
+        applyTheme(); render(); return;
+      }
       if (t.dataset.k === 'type') state.type = t.value;
       else if (t.dataset.c) {
         const o = { ...(state.colors[state.theme] || {}) };

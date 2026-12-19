@@ -48,13 +48,13 @@
       areaTop: 'rgba(33,150,243,0.30)', areaBot: 'rgba(33,150,243,0.02)', watermark: '#b6b6b6',
       draw: '#1565c0', alert: '#e65100', handleFill: '#d8d8d8',
     },
-    // Warm "paper" chart: deep green/red bodies with black wicks, navy accents.
+    // Warm parchment chart: olive-green/brick-red bodies with dark brown wicks, sienna accents.
     classic: {
-      bg: '#fbfaf5', grid: 'rgba(0,0,0,0.06)', text: '#5c5a52', strong: '#1f1d17', border: '#d8d4c7',
-      up: '#2e7d32', down: '#c62828', upWick: '#1f1d17', downWick: '#1f1d17', upVol: 'rgba(46,125,50,0.25)', downVol: 'rgba(198,40,40,0.25)',
-      cross: 'rgba(31,29,23,0.45)', crossLabel: '#3b3a35', line: '#1f4e8c',
-      areaTop: 'rgba(31,78,140,0.25)', areaBot: 'rgba(31,78,140,0.02)', watermark: 'rgba(0,0,0,0.1)',
-      draw: '#1f4e8c', alert: '#e65100', handleFill: '#fbfaf5',
+      bg: '#f8f1e3', grid: 'rgba(120,80,30,0.08)', text: '#6b5a45', strong: '#2b2117', border: '#d9c8a8',
+      up: '#3d7a35', down: '#b83a26', upWick: '#2b2117', downWick: '#2b2117', upVol: 'rgba(61,122,53,0.25)', downVol: 'rgba(184,58,38,0.25)',
+      cross: 'rgba(43,33,23,0.45)', crossLabel: '#4a3826', line: '#a0522d',
+      areaTop: 'rgba(160,82,45,0.25)', areaBot: 'rgba(160,82,45,0.02)', watermark: 'rgba(90,60,20,0.12)',
+      draw: '#a0522d', alert: '#d35400', handleFill: '#f8f1e3',
     },
     // Newspaper black & white: hollow up candles, solid black down candles.
     traditional: {
@@ -65,21 +65,23 @@
       areaTop: 'rgba(0,0,0,0.14)', areaBot: 'rgba(0,0,0,0.01)', watermark: 'rgba(0,0,0,0.1)',
       draw: '#000000', alert: '#c62828', handleFill: '#ffffff',
     },
-    // Deep navy with mint/coral candles and violet accents.
+    // Modern: neutral zinc with periwinkle-blue up / amber down candles (blue vs yellow stays clear with red-green
+    // color blindness) and a monochrome white accent.
     modern: {
-      bg: '#0b1220', grid: 'rgba(148,163,184,0.07)', text: '#8b9bb4', strong: '#e2e8f0', border: '#1e293b',
-      up: '#14d9a4', down: '#ff4d6d', upVol: 'rgba(20,217,164,0.25)', downVol: 'rgba(255,77,109,0.25)',
-      cross: 'rgba(226,232,240,0.45)', crossLabel: '#334155', line: '#7c5cff',
-      areaTop: 'rgba(124,92,255,0.35)', areaBot: 'rgba(124,92,255,0.02)', watermark: 'rgba(255,255,255,0.1)',
-      draw: '#7c5cff', alert: '#fbbf24', handleFill: '#0b1220',
+      bg: '#27272a', grid: 'rgba(255,255,255,0.05)', text: '#a1a1aa', strong: '#fafafa', border: '#3f3f46',
+      up: '#93a5ff', down: '#fbbf24', upVol: 'rgba(147,165,255,0.28)', downVol: 'rgba(251,191,36,0.26)',
+      cross: 'rgba(250,250,250,0.4)', crossLabel: '#52525b', line: '#e4e4e7',
+      areaTop: 'rgba(147,165,255,0.3)', areaBot: 'rgba(147,165,255,0.02)', watermark: 'rgba(255,255,255,0.06)',
+      draw: '#e4e4e7', alert: '#f472b6', handleFill: '#27272a',
     },
     // Blue up / orange down: easy to tell apart with red-green color blindness.
+    // Deep blue sea: water that darkens with depth (sky gradient), light blue up candles so they don't sink into it.
     ocean: {
-      bg: '#0f1c2e', grid: 'rgba(255,255,255,0.05)', text: '#93a4bd', strong: '#e6edf7', border: '#22344f',
-      up: '#3ea6ff', down: '#ff9f43', upVol: 'rgba(62,166,255,0.28)', downVol: 'rgba(255,159,67,0.28)',
-      cross: 'rgba(230,237,247,0.45)', crossLabel: '#2c4466', line: '#3ea6ff',
-      areaTop: 'rgba(62,166,255,0.3)', areaBot: 'rgba(62,166,255,0.02)', watermark: 'rgba(255,255,255,0.1)',
-      draw: '#7dd3fc', alert: '#ffd166', handleFill: '#0f1c2e',
+      bg: '#062e45', grid: 'rgba(160,220,240,0.06)', text: '#9bb4d0', strong: '#e8f1fb', border: '#1a4a63',
+      up: '#5ab8ff', down: '#ff9f43', upVol: 'rgba(90,184,255,0.28)', downVol: 'rgba(255,159,67,0.28)',
+      cross: 'rgba(232,241,251,0.45)', crossLabel: '#1d5270', line: '#5ab8ff',
+      areaTop: 'rgba(90,184,255,0.3)', areaBot: 'rgba(90,184,255,0.02)', watermark: 'rgba(160,210,255,0.1)',
+      draw: '#7dd3fc', alert: '#ffd166', handleFill: '#062e45',
     },
     // Trading-terminal look: black, amber text, bright green/red.
     terminal: {
@@ -89,12 +91,58 @@
       areaTop: 'rgba(255,160,40,0.3)', areaBot: 'rgba(255,160,40,0.02)', watermark: 'rgba(255,160,40,0.2)',
       draw: '#ffa028', alert: '#ffd60a', handleFill: '#000000',
     },
+    // Sunset: a dusk sky (deep violet at the top fading to a warm ember glow at the bottom), sun-orange up candles
+    // and lavender-purple down candles, coral accent. `sky` = [top, bottom] gradient behind the chart.
+    sunset: {
+      bg: '#331835', sky: ['#1d1032', '#4a1f33'], grid: 'rgba(255,200,170,0.07)', text: '#d9b3c7', strong: '#fbe9df', border: '#6a3460',
+      up: '#ffb547', down: '#c9a7ff', upVol: 'rgba(255,181,71,0.28)', downVol: 'rgba(201,167,255,0.28)',
+      cross: 'rgba(251,233,223,0.45)', crossLabel: '#5e2c5a', line: '#ff8a65',
+      areaTop: 'rgba(255,138,101,0.32)', areaBot: 'rgba(255,138,101,0.02)', watermark: 'rgba(255,200,170,0.1)',
+      draw: '#ff8a65', alert: '#7ee0ff', handleFill: '#331835',
+    },
+    // Neon sign: deep ultraviolet with electric lime up / pink-red down candles and cyan accents.
+    neon: {
+      bg: '#34107a', grid: 'rgba(0,229,255,0.08)', text: '#bfb0ec', strong: '#f4ecff', border: '#5a2bb0',
+      up: '#c6ff00', down: '#ff5c7a', upVol: 'rgba(198,255,0,0.22)', downVol: 'rgba(255,92,122,0.25)',
+      cross: 'rgba(242,233,255,0.45)', crossLabel: '#5e30b8', line: '#00e5ff',
+      areaTop: 'rgba(0,229,255,0.32)', areaBot: 'rgba(0,229,255,0.02)', watermark: 'rgba(0,229,255,0.12)',
+      draw: '#00e5ff', alert: '#ff9e00', handleFill: '#34107a',
+    },
   };
+
+  /* Custom theme: the user picks five colors ({bg, text, accent, up, down}, kept in the app's colors.custom) and
+   * everything else (grid, labels, crosshair, volume, area fill) is worked out from them. */
+  const CUSTOM_DEFAULT = { bg: '#1b2030', text: '#d6dae4', accent: '#4f8cff', up: '#26a69a', down: '#ef5350' };
+  const hexRgb = (h) => {
+    let s = String(h || '').replace('#', '');
+    if (s.length === 3) s = s.split('').map((c) => c + c).join('');
+    const n = parseInt(s, 16);
+    return s.length === 6 && !isNaN(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : null;
+  };
+  const mixHex = (a, b, t) => { // a → b by t (0..1)
+    const x = hexRgb(a), y = hexRgb(b);
+    if (!x || !y) return a;
+    return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  };
+  const rgbaHex = (h, a) => { const x = hexRgb(h) || [128, 128, 128]; return `rgba(${x[0]},${x[1]},${x[2]},${a})`; };
+  const isDarkHex = (h) => { const x = hexRgb(h) || [0, 0, 0]; return 0.299 * x[0] + 0.587 * x[1] + 0.114 * x[2] < 140; };
+  function customTheme(c) {
+    c = { ...CUSTOM_DEFAULT, ...(c || {}) };
+    const dark = isDarkHex(c.bg);
+    return {
+      bg: c.bg, grid: rgbaHex(c.text, 0.07), text: mixHex(c.text, c.bg, 0.35), strong: c.text, border: mixHex(c.bg, c.text, 0.18),
+      up: c.up, down: c.down, upVol: rgbaHex(c.up, 0.28), downVol: rgbaHex(c.down, 0.28),
+      cross: rgbaHex(c.text, 0.45), crossLabel: dark ? mixHex(c.bg, c.text, 0.25) : mixHex(c.text, c.bg, 0.1), line: c.accent,
+      areaTop: rgbaHex(c.accent, 0.3), areaBot: rgbaHex(c.accent, 0.02), watermark: rgbaHex(c.text, 0.1),
+      draw: c.accent, alert: '#ff9800', handleFill: c.bg,
+    };
+  }
+  THEMES.custom = customTheme();
 
   const ICON = {
     eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/></svg>',
-    gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><path d="M10.6 5.24L10.59 2.61L13.41 2.61L13.4 5.24A6.9 6.9 0 0 1 15.79 6.23L17.64 4.36L19.64 6.36L17.77 8.21A6.9 6.9 0 0 1 18.76 10.6L21.39 10.59L21.39 13.41L18.76 13.4A6.9 6.9 0 0 1 17.77 15.79L19.64 17.64L17.64 19.64L15.79 17.77A6.9 6.9 0 0 1 13.4 18.76L13.41 21.39L10.59 21.39L10.6 18.76A6.9 6.9 0 0 1 8.21 17.77L6.36 19.64L4.36 17.64L6.23 15.79A6.9 6.9 0 0 1 5.24 13.4L2.61 13.41L2.61 10.59L5.24 10.6A6.9 6.9 0 0 1 6.23 8.21L4.36 6.36L6.36 4.36L8.21 6.23A6.9 6.9 0 0 1 10.6 5.24Z"/><circle cx="12" cy="12" r="2.8"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   };
 
@@ -261,13 +309,22 @@
       this._applyTheme();
     }
 
+    // Chart background: the theme's color, or its sky gradient (top to bottom of the whole chart).
+    _bgFill() {
+      const T = this.theme;
+      if (!T.sky) return T.bg;
+      const g = this.ctx.createLinearGradient(0, 0, 0, this.h || 1);
+      g.addColorStop(0, T.sky[0]); g.addColorStop(1, T.sky[1]);
+      return g;
+    }
+
     _applyTheme() {
-      const T = { ...THEMES[this.themeName] }, o = this.overrides;
+      const o = this.overrides, T = this.themeName === 'custom' ? customTheme(o) : { ...THEMES[this.themeName] };
       if (o.up) { T.up = o.up; T.upWick = o.up; }
       if (o.down) { T.down = o.down; T.downWick = o.down; }
       if (o.upWick) T.upWick = o.upWick;
       if (o.downWick) T.downWick = o.downWick;
-      if (o.bg) { T.bg = o.bg; T.handleFill = o.bg; }
+      if (o.bg) { T.bg = o.bg; T.handleFill = o.bg; delete T.sky; } // a picked background replaces a sky gradient
       this.theme = T;
       this.requestRender();
     }
@@ -1137,7 +1194,7 @@
       this._gen++;
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       if (this.mode === 'pf') { this._renderPF(); this._clearOverlay(); return; }
-      ctx.fillStyle = T.bg;
+      ctx.fillStyle = this._bgFill();
       ctx.fillRect(0, 0, W, H);
       ctx.font = FONT;
       ctx.textBaseline = 'middle';
@@ -1909,7 +1966,7 @@
 
     _drawPriceAxis() {
       const ctx = this.ctx, T = this.theme, x0 = this.plotW, main = this.panes[0];
-      ctx.fillStyle = T.bg;
+      ctx.fillStyle = this._bgFill();
       ctx.fillRect(x0, 0, this.w - x0, this.h);
       ctx.strokeStyle = T.border;
       ctx.beginPath(); ctx.moveTo(x0 + 0.5, 0); ctx.lineTo(x0 + 0.5, this.bottom); ctx.stroke();
@@ -2000,7 +2057,7 @@
 
     _drawTimeAxis(ticks) {
       const ctx = this.ctx, T = this.theme;
-      ctx.fillStyle = T.bg;
+      ctx.fillStyle = this._bgFill();
       ctx.fillRect(0, this.bottom, this.w, TIME_H);
       ctx.strokeStyle = T.border;
       ctx.beginPath(); ctx.moveTo(0, this.bottom + 0.5); ctx.lineTo(this.w, this.bottom + 0.5); ctx.stroke();
@@ -2780,6 +2837,9 @@
   }
 
   ChartEngine.THEMES = THEMES;
+  ChartEngine.CUSTOM_DEFAULT = CUSTOM_DEFAULT;
+  ChartEngine.customTheme = customTheme;
+  ChartEngine.color = { mix: mixHex, rgba: rgbaHex, isDark: isDarkHex };
   ChartEngine.fmtNum = fmtNum;
   ChartEngine.fmtVol = fmtVol;
   ChartEngine.precisionFor = precisionFor;
