@@ -13,6 +13,7 @@
   const disp = (sym) => (sym.length > 1 && sym[0] === '-' ? '-' + disp(sym.slice(1)) // "-AAPL": AAPL inverted
     : sym.startsWith('SIM:') ? sym.slice(4) : sym.startsWith('SCH:') ? sym.slice(4)
     : sym.startsWith('UST:') ? 'US' + sym.slice(4).padStart(3, '0') // UST:2Y -> US02Y
+    : sym.startsWith('BREADTH:') ? sym.slice(8) // BREADTH:ZWEIG -> ZWEIG
     : sym.startsWith('HL:') ? sym.slice(3).split(':').pop() + '-PERP' : sym);
   const baseInfo = (info) => info.under || info; // an inverted symbol ("-AAPL") behaves like its underlying
   const isCmeFuture = (info) => baseInfo(info).source === 'yahoo' && info.type === 'future';
@@ -120,6 +121,8 @@
     store.set('cw.watchlist', state.watchlist);
     store.set('cw.wlv', 4);
   }
+  // Zweig / Whaley were panes for a few days before becoming full charts: drop any saved pane copies.
+  state.indicators = state.indicators.filter((i) => DEFS[i.id] && !DEFS[i.id].chart);
   let nextUid = state.indicators.reduce((m, i) => Math.max(m, i.uid), 0) + 1;
   // One-time (27 Nov 2026): add a 5-year volume profile to the chart in every browser.
   if (store.get('cw.indv', 1) < 2) {
@@ -554,7 +557,7 @@
   }
   let breadthAt = 0; // when the count on screen was made: skip redrawing when nothing new came in
   async function ensureBreadth() {
-    if (!state.indicators.some((i) => i.id === 'mcclellan')) return;
+    if (!state.indicators.some((i) => DEFS[i.id] && DEFS[i.id].breadth)) return;
     const feed = DataFeed.breadth;
     if (!Indicators.breadth || !Indicators.breadth.days) {
       const c = feed.cached();
@@ -878,12 +881,13 @@
     const iv = IV[state.interval];
     $('#symbolLabel').textContent = disp(info.symbol);
     const dailyOnly = feed.barMs && feed.barMs(state.interval) !== iv.ms; // e.g. Treasury yields on an intraday timeframe
-    engine.setInfo({ symbol: disp(info.symbol), logo: logoHtml(info), name: info.name, interval: dailyOnly ? '1D (daily data only)' : iv.label, source: srcLabel(info), countdown: !['yahoo', 'treasury'].includes(baseInfo(info).source) });
+    engine.setInfo({ symbol: disp(info.symbol), logo: logoHtml(info), name: info.name, interval: dailyOnly ? '1D (daily data only)' : iv.label, source: srcLabel(info), countdown: !['yahoo', 'treasury', 'thrust'].includes(baseInfo(info).source) });
     engine.setStatus(`Loading ${esc(disp(info.symbol))} · ${iv.label}…`);
     engine.setExtended(null);
     engine.clearProfiles();
     engine.clearSeries();
     engine.setEarnings(null);
+    engine.setGuides(null);
     chartSymbol = null;
     document.title = `${disp(info.symbol)} · Candlewick`;
     followActiveSymbol();
@@ -894,6 +898,7 @@
       if (!candles.length) throw new Error('No data returned');
       engine.setData(candles, feed.barMs ? feed.barMs(state.interval) : iv.ms); // Treasury yields: daily bars on every timeframe
       chartSymbol = state.symbol;
+      if (feed.guides) engine.setGuides(feed.guides(info)); // breadth thrust charts: their levels and signal days
       engine.setInfo({ name: symbolInfo(state.symbol).name }); // Yahoo supplies the full company name on first load
       if (feed.extended) engine.setExtended(feed.extended(feed.meta[info.symbol])); // pre-market / after hours / overnight
       ensureProfile();
@@ -903,7 +908,7 @@
       engine.setDrawings(store.get('cw.drawings.' + state.symbol, []));
       engine.setStatus(null);
       unsubKlines = feed.subscribeKlines(info, state.interval, candles[candles.length - 1], (bar) => {
-        if (token === loadToken) engine.update(bar);
+        if (token === loadToken) { engine.update(bar); if (feed.guides) engine.setGuides(feed.guides(info)); }
       }, (s) => { if (token === loadToken) setConn(isCmeFuture(info) && s === 'poll' ? 'delayed' : s, srcLabel(info)); },
       (ext) => { if (token === loadToken) engine.setExtended(ext); });
       return true;
@@ -968,7 +973,7 @@
     live: (src) => `Live · ${src}`, connecting: () => 'Connecting…', reconnecting: () => 'Reconnecting…',
     sim: () => 'Simulated feed (local)', error: (src) => `${src} unavailable`,
     poll: (src) => `Live · ${src} (updates every few seconds)`, closed: (src) => `Market closed · ${src}`,
-    delayed: (src) => `Delayed · ${src}`,
+    delayed: (src) => `Delayed · ${src}`, daily: (src) => `Daily · ${src}`,
     'schwab-off': () => 'Schwab sign-in needed: click Connect Schwab',
   };
   function setConn(s, src) {
@@ -1388,6 +1393,7 @@
       DataFeed.schwabStocks.subscribeTickers(infos.filter((i) => i.source === 'yahoo' && DataFeed.for(i) === DataFeed.schwabStocks), onTick),
       DataFeed.hyperliquid.subscribeTickers(infos.filter((i) => i.source === 'hyperliquid'), onTick),
       DataFeed.treasury.subscribeTickers(infos.filter((i) => i.source === 'treasury'), onTick),
+      DataFeed.thrust.subscribeTickers(infos.filter((i) => i.source === 'thrust'), onTick),
     ];
     const inv = infos.filter((i) => i.under); // "-AAPL": its underlying's quotes, inverted
     if (inv.length) tickerUnsubs.push(DataFeed.for(inv[0]).subscribeTickers(inv, onTick));
@@ -1586,6 +1592,28 @@
     followActiveSymbol(); // the charted symbol may have just joined or left the watchlist
   }
 
+  // Breadth thrust charts: every signal day, newest first, with how long ago it was; click one to scroll the chart there.
+  function thrustList(info) {
+    const g = DataFeed.thrust.guides(info), marks = g ? g.marks.slice().reverse() : [];
+    if (!marks.length) return '<div class="thrust-list"><div class="lbl">Breadth thrusts</div><div class="thrust-none">None in the history yet.</div></div>';
+    const fmt = (t) => new Date(t).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+    const ago = (t) => {
+      const d = Math.max(0, Math.round((Date.now() - t) / 864e5));
+      return d < 1 ? 'today' : d < 14 ? d + (d === 1 ? ' day ago' : ' days ago') : d < 60 ? Math.round(d / 7) + ' weeks ago'
+        : d < 730 ? Math.round(d / 30.4) + ' months ago' : (d / 365.25).toFixed(1) + ' years ago';
+    };
+    const kind = (m) => (info.thrust === 'zweig' ? 'thrust' : m.kind === 1 ? 'bearish' : 'bullish');
+    const recent = Date.now() - marks[0].t < 14 * 864e5;
+    return '<div class="thrust-list"><div class="lbl">Breadth thrusts (' + marks.length + ') · click one to see it</div>' +
+      (recent ? `<div class="thrust-now ${marks[0].kind === 1 ? 'down' : 'up'}">Fired ${ago(marks[0].t)} (${fmt(marks[0].t)})</div>` : '') +
+      marks.map((m) => `<button class="thrust-row" data-thrust-t="${m.t}"><span class="${m.kind === 1 ? 'down' : 'up'}">&#9679;</span>` +
+        `<span>${fmt(m.t)}</span><span class="k">${kind(m)} · ${ago(m.t)}</span></button>`).join('') + '</div>';
+  }
+  $('#details').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-thrust-t]');
+    if (b && chartSymbol === state.symbol) engine.showTime(+b.dataset.thrustT);
+  });
+
   function renderDetails() {
     const info = symbolInfo(state.symbol), t = tickers[state.symbol], d = $('#details');
     const src = baseInfo(info).source, tg = tagFor(info), stock = src === 'yahoo';
@@ -1607,6 +1635,17 @@
           `<div><div class="lbl">Change</div>${((last - t.prevClose) * 100).toFixed(0)} bp</div>` +
           (lastBar ? `<div><div class="lbl">As of</div>${new Date(lastBar.t).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })}</div>` : '') +
           `<div><div class="lbl">Source</div>U.S. Treasury daily par yield curve (published after each business day's close)</div></div>`;
+      } else if (src === 'thrust') {
+        const lastBar = engine.candles.length && chartSymbol === info.symbol ? engine.candles[engine.candles.length - 1] : null;
+        const L = Indicators.thrust.levels[info.thrust], prev = t ? t.prevClose : null;
+        html += '<div class="d-grid">' + (prev != null ? `<div><div class="lbl">Previous day</div>${fmtNum(prev, p)}</div>` : '') +
+          (lastBar ? `<div><div class="lbl">As of</div>${new Date(lastBar.t).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })}</div>` : '') +
+          `<div><div class="lbl">${info.thrust === 'zweig' ? 'Thrust / oversold' : 'Bullish / bearish'}</div>${L.hi} / ${L.lo}</div>` +
+          `<div style="grid-column:1/-1"><div class="lbl">How it's worked out</div>${info.thrust === 'zweig'
+            ? '10-day average of NYSE advances ÷ (advances + declines). A thrust (green marker) is a climb from under 0.40 to over 0.615 within 10 trading days.'
+            : '5-day total of NYSE advances ÷ (advances + declines), in %. Above 73.66% is a bullish thrust (green marker), below 19.05% a bearish one (red).'}</div>` +
+          '<div style="grid-column:1/-1"><div class="lbl">Source</div>NYSE advances / declines counted from Yahoo closes (' + (isApp() ? 'about two years in the Android app' : 'about ten years; older years count only the current NYSE list') + ')</div></div>';
+        html += thrustList(info);
       } else if (t) {
         const pos = t.high > t.low ? Math.min(100, Math.max(0, ((last - t.low) / (t.high - t.low)) * 100)) : 50;
         const sch = src === 'schwab'; // Schwab futures: session figures, and "open" is the previous settlement
@@ -1876,7 +1915,7 @@
     const toggleMode = isApp();
     const VOL = { name: 'Volume', full: 'Volume bars', overlay: true };
     const defOf = (id) => (id === 'volume' ? VOL : DEFS[id]);
-    const isOn = (id) => (id === 'volume' ? state.opts.volume !== false : state.indicators.some((i) => i.id === id));
+    const isOn = (id) => (id === 'volume' ? state.opts.volume !== false : DEFS[id].chart ? state.symbol === DEFS[id].chart : state.indicators.some((i) => i.id === id));
     let ids = [], hi = 0;
     function render() {
       const q = input.value.trim().toLowerCase();
@@ -1887,11 +1926,12 @@
         const d = defOf(id), on = isOn(id);
         return `<div class="ind-row${k === hi && !toggleMode ? ' hi' : ''}${on ? ' on' : ''}" data-id="${id}"><span class="ind-check">${on ? '✓' : ''}</span>` +
           `<span class="nm">${d.name}</span><span class="full">${d.full}</span>` +
-          (id === 'volume' ? '' : `<span class="tag${d.overlay ? '' : ' sim'}">${d.overlay ? 'OVERLAY' : 'PANE'}</span>`) + '</div>';
+          (id === 'volume' ? '' : `<span class="tag${d.overlay ? '' : ' sim'}">${d.chart ? 'CHART' : d.overlay ? 'OVERLAY' : 'PANE'}</span>`) + '</div>';
       }).join('') || '<div class="ss-empty">No matches.</div>';
     }
     function add(id) {
       if (!id) return;
+      if (DEFS[id] && DEFS[id].chart) { closeModal(); setSymbol(DEFS[id].chart); return; } // a full chart, not a pane
       if (toggleMode) {
         if (id === 'volume') { state.opts = { ...state.opts, volume: state.opts.volume === false }; applyTheme(); saveState(); }
         else {

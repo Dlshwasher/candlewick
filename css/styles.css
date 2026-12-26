@@ -320,6 +320,14 @@ svg { flex: none; }
 .d-price .big { font-size: 26px; font-weight: 600; letter-spacing: -.3px; }
 .d-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-top: 14px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .d-grid .lbl { color: var(--muted); font-size: 11px; }
+/* Breadth thrust charts: list of signal days in the side panel. */
+.thrust-list { margin-top: 14px; font-size: 12px; }
+.thrust-list .lbl { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+.thrust-none { color: var(--muted); }
+.thrust-now { font-weight: 600; margin: 2px 0 6px; }
+.thrust-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+.thrust-row:hover { background: var(--hover); }
+.thrust-row .k { margin-left: auto; color: var(--muted); font-size: 11px; }
 .d-range { margin-top: 14px; }
 .d-range .bar { height: 4px; border-radius: 2px; background: var(--border); position: relative; margin: 6px 0 4px; }
 .d-range .dot { position: absolute; top: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); transform: translateX(-50%); }

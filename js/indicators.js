@@ -217,6 +217,10 @@
       widths: [1.5, 1, 1, 1],
       label: (p) => `McClellanOscillator (NYSE, ${p.fast}, ${p.slow}, ${p.ob}, ${p.os}, ${Number(p.ratio) ? 'yes' : 'no'})`,
     },
+    // Zweig / Whaley Breadth Thrust are full charts of their own (symbols BREADTH:ZWEIG / BREADTH:WHALEY, drawn by
+    // ThrustFeed in datafeed.js); picking one in Indicators switches the chart to it. Math: Indicators.thrust below.
+    zweig: { name: 'Zweig', full: 'Zweig Breadth Thrust (NYSE breadth)', overlay: false, chart: 'BREADTH:ZWEIG', params: [], colors: [], lineNames: [] },
+    whaley: { name: 'Whaley', full: 'Whaley Breadth Thrust (NYSE breadth)', overlay: false, chart: 'BREADTH:WHALEY', params: [], colors: [], lineNames: [] },
     // "Hindenturd": three stochastics of the bar midpoint (short, mid, long) with 80 / 20 / 50 lines.
     // The long line turns red above 80, green below 20, orange in between.
     hindenturd: {
@@ -274,6 +278,39 @@
     return { lines, status: b.status, meta: { label: b.label } };
   }
 
+  /* Breadth thrusts on NYSE advance/decline days [{t, adv, dec}]: one value per day (NaN while it settles).
+   * Zweig (Marty Zweig): 10-day EMA of adv / (adv + dec); a thrust when it crosses above 0.615 having been under
+   * 0.40 within the last 10 days. Whaley (Wayne Whaley, 2010): 5-day total adv / (adv + dec) in %; bullish when it
+   * crosses above 73.66, bearish below 19.05. Signals: [{k: day index, kind: 0 bullish | 1 bearish}]. */
+  const THRUST = {
+    zweig: { length: 10, hi: 0.615, lo: 0.4, within: 10, hiName: 'Thrust 0.615', loName: 'Oversold 0.40' },
+    whaley: { length: 5, hi: 73.66, lo: 19.05, hiName: 'Bullish 73.66', loName: 'Bearish 19.05' },
+  };
+  function zweigDays(days) {
+    const p = THRUST.zweig, ratio = days.map((d) => (d.adv + d.dec ? d.adv / (d.adv + d.dec) : 0.5));
+    const z = expAverage(ratio, p.length), settle = p.length - 1, vals = blank(days.length), signals = [];
+    for (let k = settle; k < days.length; k++) vals[k] = z[k];
+    for (let k = settle + 1; k < days.length; k++) {
+      if (!(z[k] > p.hi && z[k - 1] <= p.hi)) continue; // crossed up through the thrust level today
+      for (let m = Math.max(settle, k - p.within); m < k; m++) if (z[m] < p.lo) { signals.push({ k, kind: 0 }); break; }
+    }
+    return { vals, signals };
+  }
+  function whaleyDays(days) {
+    const p = THRUST.whaley, vals = blank(days.length), signals = [];
+    let adv = 0, tot = 0;
+    days.forEach((d, k) => {
+      adv += d.adv; tot += d.adv + d.dec;
+      if (k >= p.length) { adv -= days[k - p.length].adv; tot -= days[k - p.length].adv + days[k - p.length].dec; }
+      if (k >= p.length - 1 && tot) vals[k] = (adv / tot) * 100;
+    });
+    for (let k = p.length; k < days.length; k++) {
+      if (vals[k] > p.hi && !(vals[k - 1] > p.hi)) signals.push({ k, kind: 0 });
+      else if (vals[k] < p.lo && !(vals[k - 1] < p.lo)) signals.push({ k, kind: 1 });
+    }
+    return { vals, signals };
+  }
+  const thrust = { zweig: zweigDays, whaley: whaleyDays, levels: THRUST };
   function defaults(id) {
     const p = {};
     DEFS[id].params.forEach((d) => { p[d.key] = d.def; });
@@ -320,6 +357,6 @@
   }
 
   // breadth: NYSE advance/decline days for the McClellan Oscillator, set by the app ({days, status, label}).
-  const Indicators = { DEFS, compute, defaults, label, volumeProfile, breadth: null };
+  const Indicators = { DEFS, compute, defaults, label, volumeProfile, breadth: null, thrust };
   global.Indicators = Indicators;
 })(window);

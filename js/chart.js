@@ -75,7 +75,7 @@
       draw: '#e4e4e7', alert: '#f472b6', handleFill: '#27272a',
     },
     // Blue up / orange down: easy to tell apart with red-green color blindness.
-    // Deep blue sea: water that darkens with depth (sky gradient), light blue up candles so they don't sink into it.
+    // Deep blue sea: one solid blue-green (no gradient), light blue up candles so they don't sink into it.
     ocean: {
       bg: '#062e45', grid: 'rgba(160,220,240,0.06)', text: '#9bb4d0', strong: '#e8f1fb', border: '#1a4a63',
       up: '#5ab8ff', down: '#ff9f43', upVol: 'rgba(90,184,255,0.28)', downVol: 'rgba(255,159,67,0.28)',
@@ -226,6 +226,9 @@
   let uidSeq = 0;
   const newId = () => Date.now().toString(36) + (uidSeq++).toString(36);
 
+  // Dates under circled breadth thrusts ("Apr 24, 2025"); bar times are UTC days.
+  const GUIDE_DATE = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+
   class ChartEngine {
     constructor(el, cb = {}) {
       this.el = el;
@@ -300,6 +303,9 @@
 
     /* ================= public API ================= */
     setInfo(info) { this.info = { ...this.info, ...info }; this._legendTitle(); this.requestRender(); }
+    /* Reference lines and signal days on the main chart (the breadth thrust charts): {levels: [{v, kind, name}],
+     * marks: [{t, kind}]}; kind 0 = bullish (theme up colour), 1 = bearish (theme down colour). null clears. */
+    setGuides(g) { this.guides = g || null; this.requestRender(); }
     setTheme(name) { this.themeName = THEMES[name] ? name : 'dark'; this._applyTheme(); }
 
     /* Color overrides on top of the theme ({bg, up, down, upWick, downWick}) plus display options. */
@@ -767,6 +773,12 @@
       this.requestRender();
     }
 
+    // Scrolls so the bar at time t sits in the middle of the chart (e.g. a breadth thrust picked in the side panel).
+    showTime(t) {
+      if (!this.candles.length) return;
+      this.right = Math.round(this.timeToIndex(t)) + this.plotW / this.spacing / 2;
+      this._clampRight(); this._needHistory(); this.requestRender();
+    }
     pan(bars) { this.right += bars; this._clampRight(); this._needHistory(); this.requestRender(); }
     zoom(f) { this._zoomAt(this.plotW, f); this.requestRender(); }
 
@@ -1089,6 +1101,7 @@
         }
       }
       if (this.ext && this.opts.lastLine && Number.isFinite(lo)) { lo = Math.min(lo, this.ext.price); hi = Math.max(hi, this.ext.price); }
+      if (this.guides && Number.isFinite(lo)) for (const g of this.guides.levels || []) { lo = Math.min(lo, g.v); hi = Math.max(hi, g.v); }
       if (!Number.isFinite(lo)) return { min: 0, max: 1 };
       const span = hi - lo || Math.abs(hi) * 0.01 || 1;
       return { min: lo - span * 0.12, max: hi + span * 0.08 };
@@ -1130,22 +1143,75 @@
       return out;
     }
 
+    /* Times of the bars after the last candle (future dates on the time axis and crosshair; user's request
+     * 2026-12-22: "I want to be able to see the dates and time in the future"). They follow the market's own
+     * pattern over the last three weeks, by local weekday and clock time: stock days skip weekends, intraday bars
+     * skip nights, futures keep their 5-6 PM break, 24/7 markets just step. Holidays aren't known, so a future
+     * holiday still gets a label. Only for labels: drawings keep indexToTime()'s plain steps, so they don't move. */
+    _futureTimes(count) {
+      const c = this.candles, n = c.length, ms = this.intervalMs, last = c[n - 1].t;
+      const f = this._fut;
+      if (f && f.last === last && f.n === n && f.ms === ms && f.times.length >= count) return f.times;
+      const times = [];
+      const linear = () => { for (let k = times.length + 1; times.length < count; k++) times.push(last + k * ms); };
+      const day = ms >= 864e5;
+      if (ms >= 6048e5 || ms < 60e3 || (day && last % 864e5 === 0)) linear(); // weeks+, or 24/7 daily bars at UTC midnight
+      else {
+        const wk = (d) => d.getDay() * 1440 + d.getHours() * 60 + d.getMinutes();
+        const set = new Set(), clock = new Map();
+        for (let i = n - 1; i >= 0 && c[i].t > last - 21 * 864e5; i--) {
+          const d = new Date(c[i].t);
+          if (day) { set.add(d.getDay() * 1440); const m = d.getHours() * 60 + d.getMinutes(); clock.set(m, (clock.get(m) || 0) + 1); }
+          else set.add(wk(d));
+        }
+        // Daily bars: one per weekday, at the usual time of day (half days are stamped at another time).
+        const at = day ? [...clock].sort((a, b) => b[1] - a[1])[0][0] : 0;
+        const slots = [...set].map((s) => s + at).sort((a, b) => a - b);
+        if (slots.length < 2 || slots.length >= (7 * 1440 * 60e3) / ms * 0.97) linear();
+        else {
+          const d = new Date(last), cur = wk(d);
+          let base = new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay()); // Sunday 00:00 of that week
+          let j = slots.findIndex((s) => s > cur);
+          if (j < 0) { j = 0; base = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7); }
+          while (times.length < count) {
+            times.push(new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, slots[j]).getTime());
+            if (++j >= slots.length) { j = 0; base = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7); }
+          }
+        }
+      }
+      this._fut = { last, n, ms, times };
+      return times;
+    }
+
+    // The time of bar i (a whole number): a candle's own time, or a future bar's from _futureTimes().
+    _barTime(i) {
+      const n = this.candles.length;
+      if (i < n && i >= 0) return this.candles[i].t;
+      if (i < 0 || !n) return this.indexToTime(i);
+      return this._futureTimes(i - n + 1)[i - n];
+    }
+
     _timeTicks(from, to) {
-      const need = (90 / this.spacing) * this.intervalMs;
+      // Labels get finer as you zoom in, down to every bar (each day on daily charts, each hour on hourly), as long
+      // as they fit: ~28 px apart for day numbers, ~50 px for clock times (overlaps are skipped when drawn).
+      const px = this.intervalMs >= 864e5 ? 28 : 50;
+      const need = (px / this.spacing) * this.intervalMs;
       const STEPS = [60e3, 300e3, 900e3, 1800e3, 3600e3, 7200e3, 10800e3, 14400e3, 21600e3, 43200e3, 864e5, 1728e5, 6048e5, 12096e5];
       const step = STEPS.find((s) => s >= need && s >= this.intervalMs);
       const months = step ? 0 : [1, 2, 3, 6, 12, 24, 60, 120].find((m) => m * 30.4 * 864e5 >= need) || 240;
       const ticks = [];
       let prevKey = null, lastTick = null;
-      for (let i = Math.max(0, from - 1); i <= to; i++) {
-        const d = this._date(this.candles[i].t), local = d.getTime() - d.getTimezoneOffset() * 60000;
+      // Past the last candle the axis keeps going with future dates, to the right edge of the chart.
+      const end = Math.max(to, Math.ceil(this.right) + 1);
+      for (let i = Math.max(0, from - 1); i <= end; i++) {
+        const d = this._date(this._barTime(i)), local = d.getTime() - d.getTimezoneOffset() * 60000;
         let key;
         if (months) key = Math.floor((d.getFullYear() * 12 + d.getMonth()) / months);
         else if (step >= 6048e5) key = Math.floor((Math.floor(local / 864e5) + 3) / (step / 864e5)); // weeks start Monday
         else key = Math.floor(local / step);
         if (prevKey !== null && key !== prevKey && i >= from) {
           // Compare with the previous *label* so month/day boundaries between labels are shown.
-          ticks.push({ i, ...this._tickLabel(d, lastTick || this._date(this.candles[i - 1].t), step, months) });
+          ticks.push({ i, ...this._tickLabel(d, lastTick || this._date(this._barTime(i - 1)), step, months) });
           lastTick = d;
         }
         prevKey = key;
@@ -1239,7 +1305,9 @@
       this._clip(main, () => {
         if (this.opts.volume) this._drawVolume(main, from, to);
         this._drawProfiles(main);
+        this._drawGuides(main, from, to);
         this._drawSeries(main, from, to);
+        this._drawGuideRings(main, from, to);
         this._drawOverlays(main, from, to);
         if (this.opts.lastLine) this._drawLastLine(main);
         this._drawDrawings(main);
@@ -1580,6 +1648,68 @@
         ctx.save(); ctx.setLineDash([2, 3]); ctx.strokeStyle = cols[0]; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.plotW, y); ctx.stroke(); ctx.restore();
       }
+    }
+
+    // Breadth thrust charts: dashed reference levels with their names, and each signal day as a soft stripe behind
+    // the candles (the circle and date go on top, in _drawGuideRings).
+    _drawGuides(main, from, to) {
+      const g = this.guides;
+      if (!g) return;
+      const ctx = this.ctx, T = this.theme, col = (k) => (k === 1 ? T.down : T.up);
+      ctx.save();
+      ctx.font = `11px ${FONT_FAMILY}`;
+      ctx.textAlign = 'right';
+      for (const lv of g.levels || []) {
+        const y = Math.round(main.y(lv.v)) + 0.5;
+        ctx.setLineDash([5, 4]); ctx.strokeStyle = col(lv.kind); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.plotW, y); ctx.stroke();
+        ctx.fillStyle = col(lv.kind); ctx.fillText(lv.name, this.plotW - 8, y + (lv.kind === 1 ? 13 : -5));
+      }
+      ctx.setLineDash([]);
+      const v = this.view, bw = Math.max(3, this._bodyW()), ms = this.intervalMs;
+      let i = from;
+      for (const m of g.marks || []) {
+        while (i <= to && v[i].t + ms <= m.t) i++; // the bar that contains that day
+        if (i > to) break;
+        if (v[i].t > m.t) continue; // before the first bar on screen
+        const x = Math.round(this.x(i));
+        ctx.fillStyle = hexA(col(m.kind), 0.12);
+        ctx.fillRect(x - bw / 2, main.top, bw, main.h);
+      }
+      ctx.restore();
+    }
+
+    // Each signal day circled: a ring around that bar (high to low) in the signal's colour, with the date and
+    // "Zweig thrust" / "bullish" / "bearish" beside it, above the ring for bullish and below for bearish.
+    _drawGuideRings(main, from, to) {
+      const g = this.guides;
+      if (!g || !g.marks || !g.marks.length) return;
+      const ctx = this.ctx, T = this.theme, v = this.view, ms = this.intervalMs, bw = this._bodyW();
+      const closeOnly = this.type === 'line' || this.type === 'area';
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.textAlign = 'center';
+      ctx.font = `600 11px ${FONT_FAMILY}`;
+      let i = from;
+      for (const m of g.marks) {
+        while (i <= to && v[i].t + ms <= m.t) i++;
+        if (i > to) break;
+        if (v[i].t > m.t) continue;
+        const c = m.kind === 1 ? T.down : T.up, x = this.x(i);
+        const yh = main.y(closeOnly ? v[i].c : v[i].h), yl = main.y(closeOnly ? v[i].c : v[i].l);
+        const rx = Math.max(10, bw / 2 + 7), ry = Math.max(rx, (yl - yh) / 2 + 7), cy = (yh + yl) / 2;
+        ctx.strokeStyle = c;
+        ctx.beginPath(); ctx.ellipse(x, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+        // The date text and its width are worked out once per mark (they never change), not on every frame.
+        if (!m.label) { m.label = GUIDE_DATE.format(m.t); m.labelW = ctx.measureText(m.label).width + 8; }
+        const label = m.label, w = m.labelW;
+        const ty = m.kind === 1 ? Math.min(cy + ry + 14, main.top + main.h - 4) : Math.max(cy - ry - 6, main.top + 12);
+        ctx.fillStyle = T.bg; ctx.globalAlpha = 0.75;
+        ctx.fillRect(x - w / 2, ty - 11, w, 14);
+        ctx.globalAlpha = 1; ctx.fillStyle = c;
+        ctx.fillText(label, x, ty);
+      }
+      ctx.restore();
     }
 
     _drawLastLine(main) {
@@ -2096,7 +2226,7 @@
         const v = pane.v(m.y);
         this._axisLabel(m.y, pane.kind === 'main' ? fmtNum(v, this.precision) : fmtAuto(v), T.crossLabel, '#fff');
       }
-      const text = this._fmtFull(this.indexToTime(idx));
+      const text = this._fmtFull(this._barTime(idx)); // future bars: the same dates as the time axis
       ctx.font = FONT;
       const w = ctx.measureText(text).width + 16;
       const bx = clamp(cx - w / 2, 0, this.plotW - w);

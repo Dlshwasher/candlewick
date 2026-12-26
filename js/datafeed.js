@@ -41,6 +41,9 @@
   const UST_NAMES = { '1M': '1-Month T-Bill', '3M': '3-Month T-Bill', '6M': '6-Month T-Bill', '1Y': '1-Year T-Bill', '2Y': '2-Year T-Note', '3Y': '3-Year T-Note',
     '5Y': '5-Year T-Note', '7Y': '7-Year T-Note', '10Y': '10-Year T-Note', '20Y': '20-Year T-Bond', '30Y': '30-Year T-Bond' };
   const ust = (tenor) => ({ symbol: 'UST:' + tenor, tenor, name: `${UST_NAMES[tenor] || tenor} yield (U.S. Treasury, daily)`, source: 'treasury', type: 'bond' });
+  // NYSE breadth thrust charts, computed from the NYSE advance/decline count (ThrustFeed). "BREADTH:ZWEIG" shows as ZWEIG.
+  const THRUST_NAMES = { ZWEIG: 'Zweig Breadth Thrust (NYSE breadth, daily)', WHALEY: 'Whaley Breadth Thrust (NYSE breadth, daily)' };
+  const thr = (id) => ({ symbol: 'BREADTH:' + id, thrust: id.toLowerCase(), name: THRUST_NAMES[id], source: 'thrust', type: 'index' });
   const sch = (root) => ({ symbol: 'SCH:' + root, root, name: `${SCH_NAMES[root] || root} futures`, source: 'schwab', type: 'future', yahoo: root.slice(1) + '=F' });
 
   const SYMBOLS = [
@@ -79,6 +82,8 @@
     yf('^FVX', '5-Year T-Note yield', 'index'),
     yf('^TNX', '10-Year T-Note yield', 'index'),
     ust('20Y'),
+    thr('ZWEIG'),
+    thr('WHALEY'),
     yf('^TYX', '30-Year T-Bond yield', 'index'),
     yf('TLT', 'iShares 20+ Year Treasury Bond ETF', 'etf'),
     yf('IEF', 'iShares 7-10 Year Treasury Bond ETF', 'etf'),
@@ -169,6 +174,7 @@
     if (sym.startsWith('HL:')) return hl(sym.slice(3));
     if (sym.startsWith('SCH:')) return sch(sym.slice(4));
     if (sym.startsWith('UST:') && UST_COLS[sym.slice(4)]) return ust(sym.slice(4));
+    if (sym.startsWith('BREADTH:') && THRUST_NAMES[sym.slice(8)]) return thr(sym.slice(8));
     if (looksCrypto(sym)) return { symbol: sym, name: sym, source: 'binance' };
     return { symbol: sym, name: sym, source: 'yahoo', type: 'stock' };
   }
@@ -210,6 +216,7 @@
     if (info.source === 'hyperliquid') return { label: 'PERP · LIVE', cls: 'perp' };
     if (info.source === 'schwab') return { label: 'FUTURE · SCHWAB LIVE', cls: 'schwab' };
     if (info.source === 'treasury') return { label: 'YIELD · DAILY', cls: 'stock' };
+    if (info.source === 'thrust') return { label: 'BREADTH · DAILY', cls: 'stock' };
     const t = info.type || 'stock';
     if (t === 'future') return { label: 'FUTURE · DELAYED', cls: 'future' };
     return { label: t === 'fx' ? 'FOREX' : t.toUpperCase(), cls: 'stock' };
@@ -621,9 +628,75 @@
       let bars = this.parse(res, ivMs);
       if (cfg.agg) bars = this.agg(bars, cfg.agg, (res.meta && res.meta.gmtoffset) || 0);
       else if (ivMs >= 864e5) bars = await this.fillGaps(info.symbol, res, bars, ivMs);
+      if (ivMs >= 864e5 && !cfg.agg && (res.meta || {}).instrumentType === 'FUTURE') bars = await this.futVolume(info.symbol, bars, ivMs);
       if (ivMs === 864e5 && !opts.endTime && (res.meta || {}).instrumentType === 'FUTURE') bars = this.futDays(res.meta, bars, await this.futHourly(info.symbol));
       if (opts.endTime) bars = bars.filter((b) => b.t < opts.endTime);
       return bars;
+    }
+
+    /* Futures daily/weekly volume around contract rolls (seen on NQ=F every quarter: 2026-06-15..17, 09-15..17,
+     * 12-15..17). Yahoo's daily and weekly series stay on the expiring contract until its expiry, so the volume falls
+     * to a fraction as traders move to the next contract (Dec 17: 89K while the March contract traded 668K), and it
+     * sometimes repeats the previous day's figure (Dec 21 = Dec 18 = 681,155). Yahoo's hourly series has already
+     * rolled, and its session totals match the exchange's (Jun 16: 601,664 vs Schwab's 601,677). So for each bar in
+     * the last ~2 years (hourly data's limit) whose volume is under 60% (weeks: 70%) of the median of the 10 bars before it, or a copy of the
+     * one before, add up the hourly bars of its sessions (6 PM the evening before to 5 PM) and use that total when
+     * it is clearly larger (or differs from a copy). Yahoo's hourly data only rolls early since about late 2025:
+     * for June 2025 it stayed on the expiring contract too, so older roll weeks keep their low volume. The last bar (in progress) is left to futDays()/the live feed.
+     * Requests: one per cluster of such bars (about one per roll), cached for the page load. */
+    async futVolume(symbol, bars, ivMs) {
+      const now = Date.now(), oldest = now - 725 * 864e5, sus = [];
+      // A roll week holds a couple of normal days, so weekly bars drop less (NQ Jun 15, 2026: 60.4% of the median).
+      const low = ivMs >= 7 * 864e5 ? 0.7 : 0.6;
+      for (let i = 1; i < bars.length - 1; i++) {
+        const b = bars[i];
+        if (b.t < oldest) continue;
+        const before = bars.slice(Math.max(0, i - 10), i).map((x) => x.v).filter((v) => v > 0).sort((a, c) => a - c);
+        const med = before.length >= 3 ? before[before.length >> 1] : 0;
+        const copy = b.v > 0 && b.v === bars[i - 1].v;
+        if (copy || (med && b.v < med * low)) sus.push({ i, copy });
+      }
+      if (!sus.length) return bars;
+      const gap = ivMs >= 7 * 864e5 ? 21 * 864e5 : 10 * 864e5, groups = [];
+      for (const s of sus) {
+        const g = groups[groups.length - 1];
+        if (g && bars[s.i].t - bars[g[g.length - 1].i].t <= gap) g.push(s); else groups.push([s]);
+      }
+      const cache = (this.volCache = this.volCache || new Map());
+      const keep = this.meta[symbol];
+      const sessions = async (g) => {
+        const p1 = Math.floor((bars[g[0].i].t - FUT_SHIFT - 36e5) / 1000);
+        const p2 = Math.floor(Math.min(now, bars[g[g.length - 1].i].t + ivMs) / 1000);
+        const key = `${symbol}|${p1}|${p2}`;
+        if (cache.has(key)) return cache.get(key);
+        let out = null;
+        try {
+          const hr = await this.chart(symbol, `interval=1h&period1=${p1}&period2=${p2}`);
+          out = new Map();
+          for (const b of this.parse(hr, 36e5)) { const t = futDay(b.t); out.set(t, (out.get(t) || 0) + (b.v || 0)); }
+          if (p2 * 1000 < now - 3 * 864e5) cache.set(key, out); // recent windows can still change
+        } catch (_) { /* keep Yahoo's volume */ }
+        return out;
+      };
+      const out = bars.slice();
+      try {
+        for (let k = 0; k < groups.length; k += 4) {
+          const part = groups.slice(k, k + 4), maps = await Promise.all(part.map(sessions));
+          part.forEach((g, n) => {
+            const m = maps[n];
+            if (!m || !m.size) return;
+            for (const s of g) {
+              const b = out[s.i];
+              // The sessions whose trading day falls in this bar (a 2-hour margin covers daylight-saving changes).
+              let sum = 0;
+              for (const [t, v] of m) if (t >= b.t - 72e5 && t < b.t + ivMs - 72e5) sum += v;
+              // Hourly totals run ~5% under Yahoo's daily figure on normal days, so 15% more means a different contract.
+              if (sum > b.v * 1.15 || (s.copy && sum > 0 && Math.abs(sum - b.v) > b.v * 0.05)) out[s.i] = { ...b, v: sum };
+            }
+          });
+        }
+      } finally { if (keep) this.meta[symbol] = keep; }
+      return out;
     }
 
     // The last 5 days of hourly bars for a futures symbol (null on failure); keeps the daily meta in this.meta.
@@ -666,7 +739,13 @@
         // for its open (seen 2026-12-17 19:41: after 6 PM, Yahoo's new NQ=F/ES=F/RTY=F day kept the previous
         // session's open), but only when hourly bars cover it (a quote-only session has nothing to check against).
         const ok = (b) => !off(b.h, s.h) && !off(b.l, s.l) && (!live || !off(b.o, s.o));
-        if (i != null && ((live && s.first == null) || ok(out[i]))) return;
+        if (i != null && ((live && s.first == null) || ok(out[i]))) {
+          // Prices right, but the volume can be the expiring contract's (roll week) or a copy of the day before
+          // (2026-12-21 = 12-18 on NQ=F): use the hourly session total when it is clearly different.
+          const b = out[i], copy = i > 0 && b.v > 0 && b.v === out[i - 1].v;
+          if (!live && s.first != null && (s.v > b.v * 1.15 || (copy && Math.abs(s.v - b.v) > b.v * 0.05))) out[i] = { ...b, v: s.v };
+          return;
+        }
         const bar = { t: s.t, o: s.o, h: s.h, l: s.l, c: s.c, v: s.v };
         const settle = !live && sess[k + 1] && sess[k + 1].t === liveT ? futSettle(pc, bar, qt) : null;
         if (settle) bar.c = settle;
@@ -1193,8 +1272,43 @@
       return (j.candles || []).map((c) => ({ t: c.datetime, o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +c.volume || 0 }));
     }
 
+    /* Daily and weekly futures bars from Schwab (2026-12-22, user: "if connected to schwab use the schwab data").
+     * Schwab's continuous /NQ moves to the next contract about a week before expiry, so its volume stays real through
+     * roll weeks, where Yahoo's drops to the expiring contract's (see YahooFeed.futVolume). Daily history goes back
+     * to 2006. Schwab stamps each trading day at midnight Central; bars use Yahoo's times (00:00 New York of the
+     * trading day; weeks Monday 00:00), so drawings stay put. Weeks are added up from the days, because Schwab's own
+     * weekly bar for the current week has no volume. null when Schwab can't answer (Yahoo is used instead). */
+    async schwabDays(root, weekly, start, end) {
+      const r = await schwabApi(`/schwab/bars?symbol=${encodeURIComponent(root)}&type=daily&freq=1&start=${Math.floor(start)}&end=${Math.floor(end)}`);
+      if (!r.ok) return null;
+      const j = await r.json();
+      const days = (j.candles || []).map((c) => {
+        const x = new Date(c.datetime + 12 * 36e5), y = x.getUTCFullYear(), mo = x.getUTCMonth() + 1, d = x.getUTCDate();
+        return { t: nyAt(y, mo, d, 0), o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +c.volume || 0, wk: weekly ? nyAt(y, mo, d - ((x.getUTCDay() + 6) % 7), 0) : 0 };
+      }).filter((b) => b.o > 0 && b.h > 0 && b.l > 0 && b.c > 0);
+      if (!weekly) return days.map(({ wk, ...b }) => b);
+      const out = [];
+      for (const b of days) {
+        const w = out[out.length - 1];
+        if (w && w.t === b.wk) { w.h = Math.max(w.h, b.h); w.l = Math.min(w.l, b.l); w.c = b.c; w.v += b.v; }
+        else out.push({ t: b.wk, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
+      }
+      return out;
+    }
+
     async history(info, interval, opts = {}) {
-      const yahoo = DataFeed.yahoo.history({ symbol: info.yahoo, source: 'yahoo', type: 'future' }, interval, opts);
+      const yInfo = { symbol: info.yahoo, source: 'yahoo', type: 'future' };
+      if (interval === '1d' || interval === '1w') {
+        const end = opts.endTime ? opts.endTime - 1 : Date.now(), span = (interval === '1d' ? 3650 : 7300) * 864e5;
+        let sb = null;
+        try { sb = await this.schwabDays(info.root, interval === '1w', end - span, end); } catch (_) { /* Yahoo below */ }
+        if (sb && sb.length) {
+          if (opts.endTime) sb = sb.filter((b) => b.t < opts.endTime);
+          if (sb.length) return sb;
+        }
+        return DataFeed.yahoo.history(yInfo, interval, opts); // older than Schwab keeps (before 2006), or no answer
+      }
+      const yahoo = DataFeed.yahoo.history(yInfo, interval, opts);
       const freq = SCHWAB_MIN[interval];
       if (!freq || opts.endTime) return yahoo;
       const now = Date.now();
@@ -1216,7 +1330,8 @@
         if (!(global.document && document.hidden)) {
           try {
             const now = Date.now();
-            const sb = await this.schwabBars(info.root, freq, now - Math.max(10 * 60e3, 4 * ms), now);
+            const sb = freq ? await this.schwabBars(info.root, freq, now - Math.max(10 * 60e3, 4 * ms), now)
+              : ((await this.schwabDays(info.root, interval === '1w', now - (interval === '1w' ? 21 : 6) * 864e5, now)) || []).slice(-2);
             if (!stopped && sb) {
               for (const b of sb) {
                 if (b.t < bar.t) onBar(b);
@@ -1228,9 +1343,12 @@
             }
           } catch (_) { /* the quotes keep the chart moving */ }
         }
-        if (!stopped) timer = setTimeout(correct, 15000);
+        if (!stopped) timer = setTimeout(correct, freq ? 15000 : 60000);
       };
+      // 1m-30m: Schwab's minute bars every 15 s. Daily/weekly: Schwab's daily bars once a minute (true high, low and
+      // volume for the session). 1h/4h stay on the quotes (their history is Yahoo's).
       if (freq) timer = setTimeout(correct, 15000);
+      else if (interval === '1d' || interval === '1w') timer = setTimeout(correct, 60000);
       const unwatch = this.stream.watch(info.root, (root, st, delta, snapshot) => {
         if (root !== info.root || snapshot || delta[F.LAST] == null) return; // only real trades move the chart
         const px = +delta[F.LAST];
@@ -1617,10 +1735,15 @@
   /* ---------- NYSE breadth: daily advancing / declining issue counts (for the McClellan Oscillator) ----------
    * No free source publishes these, so they're counted here from Yahoo's daily closes for every NYSE-listed issue
    * (js/nyse-symbols.js, refreshed by update-nyse-list.ps1), 20 symbols per "spark" request (Yahoo's maximum).
-   * A year is fetched once a day and kept in this browser; in between, only the last 5 days are re-fetched
-   * (at most every 15 minutes) to keep today's count current. A day counts an issue as advancing if it closed
+   * Ten years (Yahoo's daily limit; two in the Android app) are fetched once and kept in this browser; the last year is re-checked once a
+   * week (older days are kept), and in between only the last 5 days are re-fetched (at most every 15 minutes) to
+   * keep today's count current. Older years count only today's NYSE list (delisted issues are missing). A day counts an issue as advancing if it closed
    * above its previous close, declining if below. Days: [{t: UTC midnight ms, adv, dec, n}]. */
   const BREADTH_KEY = 'cw.sync.breadth'; // "cw.sync." keys stay in this browser and are never synced
+  // How far back the count goes: ten years, but two in the Android app (the first ten-year count is a large
+  // download for a phone on mobile data). Days kept after top-ups: a little over that span.
+  const breadthSpan = () => (global.CandlewickNative ? '2y' : '10y');
+  const breadthKeep = (span) => (span === '2y' ? 520 : 3000);
   // New York (NYSE) clock: is it a weekday, minutes after midnight, and the date (yyyy-mm-dd).
   const NY_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   function nyClock(t) {
@@ -1682,8 +1805,9 @@
         out.push({ t: d1, adv, dec, n });
       }
       // A day only a handful of issues report (a stray quote, a holiday) isn't a real session.
+      // (0.4: ten years back, today's list has fewer issues that were trading then.)
       const top = Math.max(0, ...out.map((d) => d.n));
-      return out.filter((d) => d.n >= top * 0.5);
+      return out.filter((d) => d.n >= top * 0.4);
     }
 
     // On the WordPress plugin the site counts once for every visitor (route /breadth, counted in slices); keep
@@ -1696,7 +1820,7 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const j = await r.json();
         if (j.days && j.days.length) {
-          const s = { full: j.full, at: j.at, symbols: j.symbols, days: j.days.map(([t, adv, dec, n]) => ({ t, adv, dec, n })) };
+          const s = { full: j.full, at: j.at, deep: j.deep, symbols: j.symbols, days: j.days.map(([t, adv, dec, n]) => ({ t, adv, dec, n })) };
           this._write(s);
           if (j.counting && !this.nudging) {
             this.nudging = true;
@@ -1716,9 +1840,12 @@
     async _refresh(onProgress) {
       const s = this._read(), now = Date.now();
       const hidden = !!(global.document && document.hidden);
-      // A saved count is topped up with the last 5 days rather than re-downloading the year; a full download only
-      // when there's no count, it's a week old (to fix any stray day), or too many days were missed for 5 days to cover.
-      const recent = s && s.days && now - s.full < 7 * 864e5 && now - s.at < 4 * 864e5;
+      // A saved count is topped up with the last 5 days; the last year is re-checked when it's a week old (to fix
+      // any stray day) or too many days were missed for 5 days to cover; ten years only when there's no ten-year
+      // count yet (s.deep: when it was made; counts saved before 2026-12-25 held one year).
+      // s.span: how far back that count went ('2y' in the Android app; counts made before it was saved are '10y').
+      const span = breadthSpan(), deep = s && s.days && s.deep && (s.span || '10y') === span;
+      const recent = deep && now - s.full < 7 * 864e5 && now - s.at < 4 * 864e5;
       let due = !recent;
       if (recent) {
         // The counts only change while the NYSE trades: every 15 minutes from 9:30 to 4:15 New York time on
@@ -1730,17 +1857,17 @@
       }
       if (s && s.days && (!due || hidden)) return s;
       if (global.CANDLEWICK_WP) return this._fromServer(onProgress);
-      if (recent) {
-        const latest = this._count(await this._closes('5d', onProgress));
+      if (deep) { // top up: the last 5 days, or the last year once a week; days before that are kept
+        const latest = this._count(await this._closes(recent ? '5d' : '1y', onProgress));
         const map = new Map(s.days.map((d) => [d.t, d]));
         latest.forEach((d) => map.set(d.t, d));
-        const next = { ...s, at: now, days: [...map.values()].sort((x, y) => x.t - y.t).slice(-400) };
+        const next = { ...s, at: now, full: recent ? s.full : now, days: [...map.values()].sort((x, y) => x.t - y.t).slice(-breadthKeep(span)) };
         this._write(next);
         return next;
       }
-      const days = this._count(await this._closes('1y', onProgress));
+      const days = this._count(await this._closes(span, onProgress));
       if (days.length < 60) throw new Error('not enough history from Yahoo');
-      const next = { full: now, at: now, symbols: (global.CW_NYSE || []).length, days };
+      const next = { full: now, at: now, deep: now, span, symbols: (global.CW_NYSE || []).length, days };
       this._write(next);
       return next;
     }
@@ -1750,6 +1877,64 @@
     load(onProgress) {
       if (!this.busy) this.busy = this._refresh(onProgress).finally(() => { this.busy = null; });
       return this.busy;
+    }
+  }
+
+  /* ---------- Breadth thrust charts (ZWEIG, WHALEY) ----------
+   * Daily values worked out from the NYSE advance/decline count above (Indicators.thrust has the math), so they
+   * share its downloads and 15-minute top-ups and need no requests of their own. About ten years of history (two in the Android app).
+   * Bars: open = previous day's value, close = that day's value (weekly bars on 1W). */
+  class ThrustFeed {
+    constructor(breadth) { this.breadth = breadth; this.label = 'NYSE breadth counted from Yahoo closes (daily)'; }
+    barMs(interval) { return interval === '1w' ? IV['1w'].ms : IV['1d'].ms; }
+    async _calc(info) {
+      const s = await this.breadth.load();
+      const r = global.Indicators.thrust[info.thrust](s.days);
+      const pts = [];
+      s.days.forEach((d, k) => { if (Number.isFinite(r.vals[k])) pts.push({ t: d.t, c: r.vals[k] }); });
+      return { at: s.at, pts, marks: r.signals.map((x) => ({ t: s.days[x.k].t, kind: x.kind })) };
+    }
+    _bars(pts, interval) { return TreasuryFeed.prototype.toBars(pts.slice(1), pts.length ? pts[0].c : null, interval); }
+    // Reference levels and signal days for the chart (ChartEngine.setGuides), from the count already in hand.
+    guides(info) {
+      const s = this.breadth.cached(), L = global.Indicators.thrust.levels[info.thrust];
+      if (!s) return null;
+      const r = global.Indicators.thrust[info.thrust](s.days);
+      return { levels: [{ v: L.hi, kind: 0, name: L.hiName }, { v: L.lo, kind: 1, name: L.loName }],
+        marks: r.signals.map((x) => ({ t: s.days[x.k].t, kind: x.kind })) };
+    }
+    async history(info, interval, opts = {}) {
+      if (opts.endTime) return []; // the whole count (ten years, two on Android) comes at once: nothing older to page in
+      return this._bars((await this._calc(info)).pts, interval);
+    }
+    // Picks up each new count (every 15 minutes while the NYSE trades) and redraws the latest bar.
+    subscribeKlines(info, interval, lastBar, onBar, onStatus) {
+      let stopped = false, at = 0;
+      if (onStatus) onStatus('daily');
+      const tick = async () => {
+        try {
+          const c = await this._calc(info);
+          if (stopped || c.at === at) return;
+          at = c.at;
+          this._bars(c.pts, interval).slice(-2).forEach((b) => onBar(b));
+        } catch (_) {}
+      };
+      const timer = setInterval(tick, 5 * 60e3);
+      return () => { stopped = true; clearInterval(timer); };
+    }
+    subscribeTickers(infos, onTick) {
+      let stopped = false;
+      const run = () => infos.forEach(async (i) => {
+        try {
+          const { pts } = await this._calc(i), last = pts[pts.length - 1], prev = pts[pts.length - 2];
+          if (stopped || !last) return;
+          const p = prev ? prev.c : last.c;
+          onTick({ symbol: i.symbol, last: last.c, open: p, prevClose: p, high: Math.max(last.c, p), low: Math.min(last.c, p), vol: 0, marketOpen: false, source: 'thrust' });
+        } catch (_) {}
+      });
+      if (infos.length) run();
+      const timer = infos.length ? setInterval(run, 15 * 60e3) : null;
+      return () => { stopped = true; if (timer) clearInterval(timer); };
     }
   }
 
@@ -1796,8 +1981,10 @@
     } catch (_) { /* not the same site: make our own */ }
     return null;
   })();
+  const breadthFeed = parentFeed ? null : new BreadthFeed();
   const DataFeed = parentFeed || {
-    breadth: new BreadthFeed(),
+    breadth: breadthFeed,
+    thrust: new ThrustFeed(breadthFeed),
     treasury: new TreasuryFeed(),
     binance: new BinanceFeed(),
     sim: new SimFeed(),
