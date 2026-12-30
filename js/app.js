@@ -59,7 +59,12 @@
     const sc = new CandlewickScanner(host, {
       settings: store.get('cw.sync.scan', null) || store.get('cw.state', {}).scan,
       onSettings: (s) => store.set('cw.sync.scan', s),
-      watchlist: () => store.get('cw.state', {}).watchlist || [],
+      // Every watchlist's symbols (the scanner keeps only the stocks and ETFs); read at each scan.
+      watchlist: () => {
+        const w = store.get('cw.watchlists', null);
+        const lists = w && Array.isArray(w.lists) ? w.lists.map((l) => l.symbols || []) : [store.get('cw.watchlist', [])];
+        return [...new Set([].concat(...lists))];
+      },
       onPick: (sym) => {
         const m = main();
         if (m) { m.postMessage({ cw: 'pick', symbol: sym }, location.origin); try { m.focus(); } catch (_) {} return; }
@@ -1246,7 +1251,7 @@
       scanner = new CandlewickScanner($('.chart-wrap'), {
         settings: state.scan,
         onSettings: (s) => { state.scan = s; saveState(); },
-        watchlist: () => state.watchlist,
+        watchlist: () => [...new Set([].concat(...wls.lists.map((l) => l.symbols || [])))], // every watchlist's symbols
         onPick: (sym) => { setScanner(false); setSymbol(sym); },
       });
     }

@@ -33,7 +33,7 @@
   // Days to expiry. Short windows suit weekly options; each picks the expiry nearest its middle.
   const WINDOWS = [{ id: '4-10', min: 4, max: 10 }, { id: '7-14', min: 7, max: 14 }, { id: '14-21', min: 14, max: 21 },
     { id: '21-35', min: 21, max: 35 }, { id: '30-45', min: 30, max: 45 }, { id: '45-60', min: 45, max: 60 }];
-  const LISTS = [{ id: 'both', label: 'Watchlist + popular' }, { id: 'watch', label: 'Watchlist' }, { id: 'popular', label: 'Popular' },
+  const LISTS = [{ id: 'both', label: 'Watchlists + popular' }, { id: 'watch', label: 'Watchlists' }, { id: 'popular', label: 'Popular' },
     { id: 'highiv', label: 'High-IV names' }, { id: 'all', label: 'All of these' }];
   const MIN_IV = [0, 30, 40, 50, 60, 80];
   const FILTERS = [
@@ -94,19 +94,45 @@
   }
   const avg = (a, n) => (a.length >= n ? a.slice(-n).reduce((x, y) => x + y, 0) / n : NaN);
 
-  // Saved at-the-money IV per stock per day (this browser only): {SYM: [[dayMs, iv], ...]}, about 400 days kept.
-  function ivHistory() { try { return JSON.parse(localStorage.getItem(IVHIST_KEY)) || {}; } catch (_) { return {}; } }
-  function saveIvHistory(h) { try { localStorage.setItem(IVHIST_KEY, JSON.stringify(h)); } catch (_) {} }
+  // Saved at-the-money IV per stock per day (this browser only), kept small so a year of daily scans of ~170 stocks
+  // stays around 0.3 MB of the browser's ~5 MB: {SYM: {d: first day (days since 1970), v: [IV × 10 per calendar
+  // day, 0 = no scan that day]}}, the last 365 days. Stocks not scanned for a year are dropped. The first version
+  // saved {SYM: [[dayMs, iv], ...]}; that is converted on read.
+  const KEEP_DAYS = 365;
+  function ivHistory() {
+    let h;
+    try { h = JSON.parse(localStorage.getItem(IVHIST_KEY)) || {}; } catch (_) { return {}; }
+    for (const k of Object.keys(h)) {
+      if (!Array.isArray(h[k])) continue; // old format
+      const o = { d: 0, v: [] };
+      for (const [ms, iv] of h[k]) {
+        const day = Math.floor(ms / DAY);
+        if (!o.v.length) o.d = day;
+        if (day - o.d >= 0) o.v[day - o.d] = Math.round(iv * 10);
+      }
+      for (let i = 0; i < o.v.length; i++) if (!o.v[i]) o.v[i] = 0;
+      h[k] = o;
+    }
+    return h;
+  }
+  function saveIvHistory(h) {
+    const today = Math.floor(Date.now() / DAY);
+    for (const k of Object.keys(h)) if (!h[k].v || h[k].d + h[k].v.length < today - KEEP_DAYS) delete h[k];
+    try { localStorage.setItem(IVHIST_KEY, JSON.stringify(h)); } catch (_) {}
+  }
+  // Records today's IV and returns the saved values (in %) for IV rank.
   function addIv(h, sym, iv) {
-    const day = Math.floor(Date.now() / DAY) * DAY, list = h[sym] || (h[sym] = []);
-    if (list.length && list[list.length - 1][0] === day) list[list.length - 1][1] = iv; else list.push([day, iv]);
-    if (list.length > 400) list.splice(0, list.length - 400);
-    return list;
+    const today = Math.floor(Date.now() / DAY);
+    const o = h[sym] || (h[sym] = { d: today, v: [] });
+    for (let i = o.v.length; i < today - o.d; i++) o.v[i] = 0; // days without a scan
+    o.v[today - o.d] = Math.round(iv * 10);
+    if (o.v.length > KEEP_DAYS) { const cut = o.v.length - KEEP_DAYS; o.v.splice(0, cut); o.d += cut; }
+    return o.v.filter((x) => x > 0).map((x) => x / 10);
   }
   function ivRank(list, iv) {
     if (!list || list.length < 20) return { rank: NaN, days: list ? list.length : 0 };
     let lo = Infinity, hi = -Infinity;
-    for (const [, v] of list) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (const v of list) { if (v < lo) lo = v; if (v > hi) hi = v; }
     return { rank: hi > lo ? ((iv - lo) / (hi - lo)) * 100 : 50, days: list.length };
   }
 
@@ -216,7 +242,7 @@ Changing any setting by hand switches it to <i>Custom</i>.</li>
 <li><b>Delta:</b> roughly the chance the put ends in the money. Lower (0.05–0.15) puts the strike farther below the price with less premium; higher (0.25–0.30) is closer, with more premium and more risk of being assigned.</li>
 <li><b>Days to expiry:</b> 4–10 and 7–14 for weekly options, up to 45–60. The scanner picks the expiry nearest the middle.</li>
 <li><b>Min IV:</b> hides stocks whose at-the-money IV is below it. Use it to find richer premiums.</li>
-<li><b>Stocks:</b> your watchlist, about 100 popular names, about 45 high-IV names, or all of them.</li>
+<li><b>Stocks:</b> the stocks and ETFs in all your watchlists, about 100 popular names, about 45 high-IV names, or all of them.</li>
 <li><b>Max cash $:</b> hides puts that tie up more than this per contract.</li>
 <li><b>Filters</b> (tick boxes): hide puts that fail them. The score already counts most of these, so if a preset shows nothing, untick a filter and sort by score instead.</li>
 </ul>
