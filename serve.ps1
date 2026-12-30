@@ -404,7 +404,9 @@ function Invoke-SchwabRoute($ctx) {
         else {
           $from = [string]$req.QueryString['from']; $to = [string]$req.QueryString['to']
           if ($from -notmatch '^\d{4}-\d{2}-\d{2}$' -or $to -notmatch '^\d{4}-\d{2}-\d{2}$') { Send-Json $res @{ error = 'from and to dates (yyyy-mm-dd) are needed' } 400; return }
-          $url = "$schwabApi/marketdata/v1/chains?$q&contractType=ALL&includeUnderlyingQuote=true&strategy=SINGLE&fromDate=$from&toDate=$to"
+          # put=1: puts only (the put-selling scanner), half the size of a full chain.
+          $ct = if ([string]$req.QueryString['put'] -eq '1') { 'PUT' } else { 'ALL' }
+          $url = "$schwabApi/marketdata/v1/chains?$q&contractType=$ct&includeUnderlyingQuote=true&strategy=SINGLE&fromDate=$from&toDate=$to"
           $sc = [string]$req.QueryString['strikes']
           if ($sc -match '^\d{1,3}$') { $url += "&strikeCount=$sc" }
         }
@@ -841,6 +843,18 @@ function Invoke-Request($ctx) {
       if ($sym -notmatch '^[A-Za-z0-9.^=\-]{1,20}$') { Send-Json $res @{ error = 'bad symbol' } 400; return }
       $out = Get-AtmIv $sym
       Send-Json $res $out $(if ($out.error) { 404 } else { 200 })
+      return
+    }
+    # A Yahoo options chain, as Yahoo sends it (/yfo/<symbol>?date=<expiry unix time, optional>): the put-selling
+    # scanner reads strikes, bids/asks, IV and open interest from it, plus the quote's next earnings date.
+    # (The Android app and the WordPress plugin answer the same route.)
+    if ($raw.StartsWith('/yfo/')) {
+      $sym = [Uri]::UnescapeDataString($ctx.Request.Url.AbsolutePath.Substring(5))
+      $date = [string]$ctx.Request.QueryString['date']
+      if ($sym -notmatch '^[A-Za-z0-9.^=\-]{1,20}$' -or ($date -and $date -notmatch '^\d{9,11}$')) { Send-Json $res @{ error = 'bad request' } 400; return }
+      $r = Get-YahooOptions $sym $date
+      $res.StatusCode = $r.Status
+      Send-Bytes $res ([Text.Encoding]::UTF8.GetBytes($r.Text)) 'application/json; charset=utf-8' $isHead
       return
     }
     if ($raw.StartsWith('/earn/')) {

@@ -33,6 +33,50 @@
   const CELL = (() => { const m = /[?&]cell=(\d+)/.exec(location.search); return m && window.parent !== window ? Number(m[1]) : null; })();
   const IN_CELL = CELL != null;
   if (IN_CELL) document.documentElement.classList.add('cw-cell');
+
+  // Scanner page (index.html?scanner=1, opened in its own tab/window by the Scanner button on the PC, so the chart
+  // stays usable beside it): only the put-selling scanner, nothing else of the app starts. It shares this browser's
+  // storage: the watchlist is read from cw.state at each scan; its own settings live in cw.sync.scan (never written
+  // to cw.state, which the main page owns). A row click switches the main window's chart (postMessage 'pick').
+  if (/[?&]scanner=1/.test(location.search) && !IN_CELL) { scannerPage(); return; }
+  function scannerPage() {
+    const root = document.documentElement;
+    root.classList.add('cw-scanpage');
+    document.title = 'Scanner · Candlewick';
+    const main = () => { try { return window.opener && !window.opener.closed && window.opener.location.origin === location.origin ? window.opener : null; } catch (_) { return null; } };
+    // Theme: the main window's (custom colours included); without it, the saved theme name.
+    const theme = () => {
+      const m = main();
+      root.dataset.theme = (m && m.document.documentElement.dataset.theme) || store.get('cw.state', {}).theme || 'dark';
+      root.removeAttribute('style');
+      if (m) root.setAttribute('style', m.document.documentElement.getAttribute('style') || '');
+    };
+    theme();
+    addEventListener('storage', (e) => { if (e.key === 'cw.state') theme(); });
+    addEventListener('focus', theme);
+    const host = el('div', 'scan-page');
+    document.body.appendChild(host);
+    const sc = new CandlewickScanner(host, {
+      settings: store.get('cw.sync.scan', null) || store.get('cw.state', {}).scan,
+      onSettings: (s) => store.set('cw.sync.scan', s),
+      watchlist: () => store.get('cw.state', {}).watchlist || [],
+      onPick: (sym) => {
+        const m = main();
+        if (m) { m.postMessage({ cw: 'pick', symbol: sym }, location.origin); try { m.focus(); } catch (_) {} return; }
+        // Main window closed: open it on that stock.
+        store.set('cw.state', { ...store.get('cw.state', {}), symbol: sym });
+        window.open(location.pathname, 'candlewick-main');
+      },
+    });
+    // Schwab for the chains while connected (PC server only), then the first scan.
+    (async () => {
+      let s = null;
+      try { if (DataFeed.schwab && !window.CANDLEWICK_WP) s = await DataFeed.schwab.status(); } catch (_) {}
+      DataFeed.schwabStocks.setOn(!!(s && s.connected));
+      sc.show();
+    })();
+  }
+
   let gridOn = false; // main page: the Grids view is showing (its own chart is put away meanwhile)
   const SHARED_KEYS = ['theme', 'themev', 'colors', 'opts', 'magnet', 'magnetv'];
   const saved = (() => {
@@ -60,6 +104,7 @@
     toolPick: saved.toolPick && typeof saved.toolPick === 'object' ? saved.toolPick : {},             // toolbar group -> tool shown
     toolsOpen: saved.toolsOpen !== false, // Android app: the bottom drawing toolbar shows unless the pencil hid it
     heatIndex: saved.heatIndex || 'sp500', // which index the heatmap shows: 'sp500' or 'ndx'
+    scan: saved.scan || null, // put-selling scanner settings (js/scanner.js): target delta, days to expiry, list, filters, sort
     heatPeriod: saved.heatPeriod || '1d', // heatmap timeframe: '1d', '1w', '1m', '3m', '6m' or '1y'
     opts: { ...OPT_DEFAULTS, ...(saved.opts || {}) },
     // The watchlist always shows when the page opens, at any screen size. The watchlist button
@@ -171,7 +216,7 @@
       symbol: state.symbol, interval: state.interval, type: state.type, indicators: state.indicators,
       theme: state.theme, themev: 2, sidebar: state.sidebar, magnet: state.magnet, magnetv: 2, colors: state.colors, opts: state.opts,
       paneHeights: state.paneHeights, pf: state.pf, toolPick: state.toolPick, toolsOpen: state.toolsOpen,
-      heatIndex: state.heatIndex, heatPeriod: state.heatPeriod,
+      heatIndex: state.heatIndex, heatPeriod: state.heatPeriod, scan: state.scan,
     });
   };
   if (saveNow) saveState();
@@ -948,6 +993,7 @@
   async function setSymbol(sym) {
     if (gridOn) { gridSymbol(sym); return; } // Grids view: the symbol goes to the selected chart
     if (heatmap && heatmap.open) setHeatmap(false); // picking a symbol anywhere goes back to the chart
+    if (scanner && scanner.open) setScanner(false);
     if (!/^-?HL:/.test(sym)) sym = sym.toUpperCase(); // Hyperliquid coin ids are case-sensitive (xyz:GOLD, kPEPE)
     if (sym === state.symbol && engine.candles.length) return;
     const prev = state.symbol;
@@ -1166,7 +1212,9 @@
   /* S&P 500 heatmap (js/heatmap.js): covers the chart area while it's on; the Heatmap button (or picking any
    * symbol) goes back to the chart. Clicking a company opens its chart. */
   let heatmap = null;
+  let scanner = null; // the put-selling scanner (set up the first time it's opened; see setScanner)
   function setHeatmap(on) {
+    if (on && scanner && scanner.open) setScanner(false);
     if (on && !heatmap) {
       heatmap = new CandlewickHeatmap($('.chart-wrap'), {
         index: state.heatIndex,
@@ -1188,6 +1236,49 @@
     $('#app').classList.toggle('heat-mode', on);
   }
   $('#heatBtn').onclick = () => setHeatmap(!(heatmap && heatmap.open));
+
+  /* Put-selling scanner (js/scanner.js): covers the chart area like the heatmap; the Scanner button (or picking any
+   * symbol) goes back to the chart. Clicking a row opens that stock's chart. Settings are remembered (state.scan). */
+
+  function setScanner(on) {
+    if (on && heatmap && heatmap.open) setHeatmap(false);
+    if (on && !scanner) {
+      scanner = new CandlewickScanner($('.chart-wrap'), {
+        settings: state.scan,
+        onSettings: (s) => { state.scan = s; saveState(); },
+        watchlist: () => state.watchlist,
+        onPick: (sym) => { setScanner(false); setSymbol(sym); },
+      });
+    }
+    if (on && state.sidebar && innerWidth <= 1000) { state.sidebar = false; applySidebar(); } // the watchlist would cover it
+    if (scanner) { if (on) scanner.show(); else scanner.hide(); }
+    $('#scanBtn').classList.toggle('active', on);
+    $('#scanBtn').setAttribute('aria-pressed', on);
+    $('#app').classList.toggle('scan-mode', on);
+  }
+  // On the PC (and the shared copy) the Scanner button opens the scanner in its own tab/window (index.html?scanner=1,
+  // see scannerPage) so the chart stays usable; clicking the button again brings that window forward. A row click
+  // there switches this window's chart. The website and the Android app keep it over the chart.
+  const scanOwnPage = !IN_CELL && !window.CANDLEWICK_WP && !isApp();
+  if (scanOwnPage) {
+    $('#scanBtn').title = 'Put-selling scanner in its own window: one put per stock with IV, earnings, spread, yield and more';
+    window.name = window.name || 'candlewick-main'; // the scanner page reopens this window by name if needed
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin || !e.data || e.data.cw !== 'pick' || typeof e.data.symbol !== 'string') return;
+      setSymbol(e.data.symbol);
+      try { window.focus(); } catch (_) {}
+    });
+  }
+  $('#scanBtn').onclick = () => {
+    if (!scanOwnPage) { setScanner(!(scanner && scanner.open)); return; }
+    // An empty address finds the scanner window if it's already open without reloading it (a reload would rescan).
+    const w = window.open('', 'candlewick-scanner');
+    if (!w) { setScanner(!(scanner && scanner.open)); return; } // pop-up blocked: show it here instead
+    let fresh = true;
+    try { fresh = !/[?&]scanner=1/.test(w.location.search); } catch (_) {}
+    if (fresh) w.location.href = location.pathname + '?scanner=1';
+    try { w.focus(); } catch (_) {}
+  };
   $('#sidebarBtn').onclick =() => { state.sidebar = !state.sidebar; applySidebar(); saveState(); };
   // Phones: the drawing toolbar is folded away; the pencil button in the top bar shows or hides it.
   // Android app: the toolbar is a slim bar along the bottom that shows by default; the pencil's choice is remembered.
@@ -2715,6 +2806,7 @@
     if (!gridOn) {
       gridOn = true;
       if (heatmap && heatmap.open) setHeatmap(false);
+      if (scanner && scanner.open) setScanner(false);
       loadToken++; // the single chart is put away while the grid shows
       if (unsubKlines) { unsubKlines(); unsubKlines = null; }
       engine.setStatus(null);

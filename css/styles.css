@@ -180,6 +180,50 @@ svg { flex: none; }
 .hm-tip b { font-size: 13px; }
 .hm-hint { color: #8a90a0; font-size: 11px; }
 .heat-mode #chartType, .heat-mode #pfBtn, .heat-mode .pf-only, .heat-mode #indicatorsBtn, .heat-mode #autoBtn { opacity: .45; pointer-events: none; }
+/* Put-selling scanner (js/scanner.js): covers the chart area; theme colours. */
+.scanner { position: absolute; inset: 0; z-index: 15; display: none; flex-direction: column; background: var(--bg); color: var(--text); font-size: 12px; }
+.scanner.open { display: flex; }
+/* The scanner in its own tab/window (index.html?scanner=1): only the scanner shows. */
+.cw-scanpage #app { display: none; }
+.cw-scanpage body { background: var(--bg); }
+.scan-page { position: fixed; inset: 0; }
+.scan-mode #chartType, .scan-mode #pfBtn, .scan-mode .pf-only, .scan-mode #indicatorsBtn, .scan-mode #autoBtn { opacity: .45; pointer-events: none; }
+.sc-head, .sc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; flex: none; }
+.sc-head { border-bottom: 1px solid var(--border); }
+.sc-title { font-size: 13px; }
+.sc-head label, .sc-filters label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+.sc-head select, .sc-head input { height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); color: var(--text); font: inherit; }
+.sc-head input { width: 80px; }
+.sc-go, .sc-help-btn { height: 26px; }
+.sc-help-btn { padding: 0 8px; }
+/* "How to use" shown over the scanner when a new window can't open (Android app, pop-up blocked). */
+.sc-help { position: absolute; inset: 0; z-index: 3; overflow: auto; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; padding: 12px 20px 32px; }
+.sc-help-close { position: sticky; top: 0; float: right; }
+.sc-help-body { max-width: 820px; }
+.sc-help h1 { font-size: 18px; } .sc-help h2 { font-size: 15px; margin-top: 20px; }
+.sc-help table { border-collapse: collapse; } .sc-help th, .sc-help td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+.sc-help .note { color: var(--muted); } .sc-help .up { color: var(--up); } .sc-help .down { color: var(--down); }
+.sc-status { color: var(--muted); margin-left: auto; }
+.sc-filters { border-bottom: 1px solid var(--border); }
+.sc-filters input { accent-color: var(--accent); }
+.sc-body { flex: 1; min-height: 0; overflow: auto; }
+.sc-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.sc-table th, .sc-table td { padding: 5px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.sc-table th:first-child, .sc-table td:first-child { text-align: left; }
+.sc-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+.sc-table th:hover { color: var(--text); }
+.sc-table th.on { color: var(--text); }
+.sc-table th.asc::after { content: ' ▲'; font-size: 9px; }
+.sc-table th.desc::after { content: ' ▼'; font-size: 9px; }
+.sc-table tbody tr { cursor: pointer; }
+.sc-table tbody tr:hover { background: var(--hover); }
+.sc-table td.sym { font-weight: 700; }
+.sc-table .muted { color: var(--muted); }
+.sc-empty { text-align: center !important; color: var(--muted); padding: 24px !important; }
+.sc-foot { flex: none; padding: 6px 10px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--border); max-height: 40%; overflow: auto; }
+.sc-foot details { margin-top: 4px; }
+.sc-foot summary { cursor: pointer; color: var(--text); width: max-content; }
+.sc-foot b { color: var(--text); }
 .pf-mode #chartType, .pf-mode #indicatorsBtn { opacity: .45; pointer-events: none; }
 .pf-mode #panebar { display: none; }
 

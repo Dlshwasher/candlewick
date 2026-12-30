@@ -17,7 +17,8 @@
   try { ls = global.localStorage; ls.getItem('x'); } catch (_) { global.CWSync = { available: false }; return; }
   // A chart inside the Grids view (index.html?cell=N, in a frame of the main page) shares the main page's
   // localStorage. It never talks to the server itself: the main page sees its changes (storage events) and saves them.
-  if (/[?&]cell=\d+/.test(global.location.search) && global.parent !== global) {
+  // The scanner page (index.html?scanner=1) only writes local-only cw.sync.* keys, so it never talks to the server either.
+  if ((/[?&]cell=\d+/.test(global.location.search) && global.parent !== global) || /[?&]scanner=1/.test(global.location.search)) {
     global.CWSync = { available: false, cell: true, onEvent() {}, saveNow: () => Promise.resolve(false) };
     return;
   }

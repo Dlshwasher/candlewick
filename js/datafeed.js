@@ -1880,6 +1880,34 @@
     }
   }
 
+  /* ---------- Option chains, for the put-selling scanner (js/scanner.js). Pricing only. ----------
+   * yahoo(sym, date): Yahoo's chain (route /yfo/, answered by serve.ps1, the Android app and the WordPress plugin).
+   * Without a date: the expiry list, the quote (price, next earnings date) and the nearest expiry's chain; with one
+   * (unix seconds): that expiry's calls and puts. 15-minute delayed quotes, IV per contract, no Greeks.
+   * schwabPuts(sym, from, to): Schwab's puts (real time, with delta and IV) for expiries between two dates
+   * (yyyy-mm-dd), the 60 strikes nearest the price; only while a Schwab account is connected (PC). */
+  class OptionsFeed {
+    async yahoo(sym, date) {
+      const r = await fetch('/yfo/' + encodeURIComponent(sym) + (date ? '?date=' + date : ''));
+      if (!r.ok) throw new Error('Yahoo returned ' + r.status);
+      const j = await r.json();
+      const res = j && j.optionChain && j.optionChain.result && j.optionChain.result[0];
+      if (!res) throw new Error('no listed options');
+      return res;
+    }
+    // Schwab allows about 120 requests a minute per app, and the watchlist's quote poll already uses ~20, so chain
+    // requests from the scanner are spaced 750 ms apart (at most 80 a minute).
+    async schwabPuts(sym, from, to) {
+      const now = Date.now(), at = Math.max(now, (this._next || 0));
+      this._next = at + 750;
+      if (at > now) await new Promise((ok) => setTimeout(ok, at - now));
+      const r = await schwabApi(`/schwab/chains?symbol=${encodeURIComponent(sym)}&from=${from}&to=${to}&put=1&strikes=60`);
+      if (r.status === 401) { DataFeed.schwabStocks.setOn(false); throw new Error('Schwab sign-in needed'); }
+      if (!r.ok) throw new Error('Schwab returned ' + r.status);
+      return r.json();
+    }
+  }
+
   /* ---------- Breadth thrust charts (ZWEIG, WHALEY) ----------
    * Daily values worked out from the NYSE advance/decline count above (Indicators.thrust has the math), so they
    * share its downloads and 15-minute top-ups and need no requests of their own. About ten years of history (two in the Android app).
@@ -1985,6 +2013,7 @@
   const DataFeed = parentFeed || {
     breadth: breadthFeed,
     thrust: new ThrustFeed(breadthFeed),
+    options: new OptionsFeed(),
     treasury: new TreasuryFeed(),
     binance: new BinanceFeed(),
     sim: new SimFeed(),
