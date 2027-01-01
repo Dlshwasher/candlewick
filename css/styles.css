@@ -193,6 +193,7 @@ svg { flex: none; }
 .sc-title { font-size: 13px; }
 .sc-head label, .sc-filters label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
 .sc-head select, .sc-head input { height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); color: var(--text); font: inherit; }
+.sc-head label.off { opacity: 0.45; }
 .sc-head input { width: 80px; }
 .sc-go, .sc-help-btn { height: 26px; }
 .sc-help-btn { padding: 0 8px; }
@@ -224,6 +225,21 @@ svg { flex: none; }
 .sc-foot details { margin-top: 4px; }
 .sc-foot summary { cursor: pointer; color: var(--text); width: max-content; }
 .sc-foot b { color: var(--text); }
+.scanner [hidden] { display: none !important; }
+.sc-top10, .sc-tracked { height: 26px; padding: 0 8px; }
+.sc-tracked.on { border-color: var(--accent); color: var(--accent); }
+.sc-market { flex: none; padding: 5px 10px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.sc-market:empty { display: none; }
+.sc-market b { color: var(--text); margin-right: 4px; }
+.sc-market.ok span { color: var(--up); } .sc-market.warn span { color: #d9a400; } .sc-market.bad { background: color-mix(in srgb, var(--down) 14%, transparent); } .sc-market.bad span { color: var(--down); font-weight: 600; }
+.sc-trk, .sc-del { border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.sc-trk.on { color: #e6b800; } .sc-trk:hover, .sc-del:hover { color: var(--text); }
+.sc-trackview { padding: 8px 10px; }
+.sc-thead { margin-bottom: 8px; display: flex; gap: 8px; }
+.sc-tsum { margin: 4px 0; } .sc-tsum b.up { color: var(--up); } .sc-tsum b.down { color: var(--down); }
+.sc-trackview .sc-table { margin-top: 8px; } .sc-trackview .sc-table th { cursor: default; } .sc-trackview .sc-table tbody tr { cursor: default; }
+.sc-trackview .up { color: var(--up); } .sc-trackview .down { color: var(--down); }
+.sc-tnote { color: var(--muted); margin: 8px 0; }
 .pf-mode #chartType, .pf-mode #indicatorsBtn { opacity: .45; pointer-events: none; }
 .pf-mode #panebar { display: none; }
 
